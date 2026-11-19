@@ -20,7 +20,10 @@ export async function localQQConfig(privateRoot, application = '/Applications/QQ
       info.uid !== process.getuid() || (info.mode & 0o077)) throw new QQRuntimeError('RESOURCE_INVALID');
   const lock = await readFile(join(root, 'resources.lock.json'));
   const manifest = JSON.parse(lock);
-  const directory = join(privateRoot, createHash('sha256').update(lock).digest('hex'));
+  const cache = join(privateRoot, 'resources');
+  await mkdir(cache, { recursive: true, mode: 0o700 });
+  if (await realpath(cache) !== cache) throw new QQRuntimeError('RESOURCE_INVALID');
+  const directory = join(cache, createHash('sha256').update(lock).digest('hex'));
   const config = {
     privateRoot, resourceRoot: join(directory, 'resources'), manifestPath: join(directory, 'manifest.json'),
     dataRoot: join(privateRoot, 'data'), controlRoot: join(privateRoot, 'control'), canaryPath: join(privateRoot, 'barrier-canary'),
@@ -30,7 +33,7 @@ export async function localQQConfig(privateRoot, application = '/Applications/QQ
   try { existing = await lstat(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!existing) {
     if (await realpath(application) !== application) throw new QQRuntimeError('RESOURCE_INVALID');
-    const staging = await mkdtemp(join(privateRoot, '.qq-'));
+    const staging = await mkdtemp(join(cache, '.qq-'));
     try {
       const resources = join(staging, 'resources');
       await mkdir(resources, { mode: 0o700 });
