@@ -1,0 +1,16 @@
+{
+  "resourceId": "qq-macos-arm64-offline-qualification",
+  "version": "0.0.1-probe",
+  "platform": "darwin",
+  "architecture": "arm64",
+  "nativeABI": {
+    "electron": "37.1.0",
+    "node": "22.16.0",
+    "modules": "136",
+    "napi": "10"
+  },
+  "qq": {
+    "version": "6.9.95",
+    "buildVersion": "48517"
+  }
+}

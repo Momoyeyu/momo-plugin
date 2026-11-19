@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+dist/
+build/
+.gradle/
+deps/
+logs/
+__pycache__/
+*.pem
+*.key
+*.momomod
