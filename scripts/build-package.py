@@ -10,7 +10,7 @@ import zipfile
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.0.0'
+VERSIONS = {'qq': '1.0.1', 'minecraft': '1.0.0'}
 QQ_FILES = [
     'src/entry.mjs', 'src/local-qq.mjs', 'src/channels.mjs', 'src/qq-invocation.mjs',
     'src/qq-operations.mjs', 'src/qq-resources.mjs', 'src/qq-runtime.mjs',
@@ -73,7 +73,7 @@ def build(kind, key, artifact=None):
         files['resources/minecraft/dependency.json'] = (ROOT/'scripts/minecraft-resources.json').read_bytes()
         entrypoint = 'src/minecraft-adapter.mjs'
     manifest = dict(formatVersion=1, id='momo.' + kind, name={'qq':'QQ','minecraft':'Minecraft'}[kind],
-                    kind='integration', version=VERSION, momoApi='^1.0.0', platforms=['darwin-arm64'],
+                    kind='integration', version=VERSIONS[kind], momoApi='^1.0.0', platforms=['darwin-arm64'],
                     files={name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
                     entrypoints={'darwin-arm64':entrypoint}, capabilities=[kind])
     canonical = json.dumps(manifest, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
@@ -94,6 +94,6 @@ if __name__ == '__main__':
     key = load_pem_private_key(args.key.read_bytes(), None)
     payload = build(args.kind, key, args.artifact)
     args.output.mkdir(parents=True,exist_ok=True)
-    target = args.output / f'momo.{args.kind}-{VERSION}.momomod'
+    target = args.output / f'momo.{args.kind}-{VERSIONS[args.kind]}.momomod'
     target.write_bytes(payload)
     print(target.name, len(payload), hashlib.sha256(payload).hexdigest())
