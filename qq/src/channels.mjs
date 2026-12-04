@@ -248,6 +248,7 @@ export class QQChannel extends PersonalChannel {
     if(input&&Object.hasOwn(input,'scopePeerIds'))throw error('INPUT','QQ query scopes are owned by account policy');
     const params=qqOperationParams(operation,input);
     if(['contacts.list','friends.listRequests'].includes(operation)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
+    if(operation==='stickers.collect'&&qqGroup(params.peerId)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
     if(operation==='groups.list')params.scopePeerIds=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId).map(value=>qqGroup(value)?value:`group:${value}`);
     this.checkAction(operation,params,{replyMode});const mutating=QQ_MUTATIONS.has(operation);
     if(mutating)this.activeSends++;
