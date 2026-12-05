@@ -175,6 +175,23 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       } catch { /* QQ may not have populated its contact index yet. */ }
     }
   }
+  function canCheckFriend(uid) {
+    return isFriend(uid) || typeof session.getBuddyService().getBuddyListV2 === 'function';
+  }
+  async function currentFriend(uid, uin, checkCurrent) {
+    if (isFriend(uid)) return true;
+    const buddy = session.getBuddyService();
+    if (!isUid(uid) || !isId(uin) || typeof buddy.getBuddyListV2 !== 'function') return false;
+    let result;
+    try { result = sdkResult(await buddy.getBuddyListV2('0', true, 0)); } catch { return false; }
+    checkCurrent?.();
+    if (!Array.isArray(result.data) || result.data.length > 1000 ||
+        !result.data.some(group => Array.isArray(group?.buddyUids) && group.buddyUids.includes(uid))) return false;
+    let converted;
+    try { converted = await session.getUixConvertService().getUin([uid]); } catch { return false; }
+    checkCurrent?.();
+    return converted?.uinInfo instanceof Map && converted.uinInfo.get(uid) === uin;
+  }
   const incomingKey = value => `in:${value.chatType??1}:${value.peerUin??value.uid}:${value.msgId}`;
   async function drainIncoming() {
     if (inboundRunning) return;
@@ -189,7 +206,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
           if(!isId(sender)||value.chatType===2){try{const resolved=await session.getUixConvertService().getUin([value.senderUid]),canonical=resolved?.uinInfo?.get(value.senderUid);if(isId(sender)&&sender!==canonical)continue;sender=canonical;}catch{continue;}}
           if(!incomingCurrent(value)||!isId(sender)||sender===self.uin)continue;
           if(value.chatType===2){try{const rows=await groupsNow(()=>{if(!incomingCurrent(value))throw issue('ATTEMPT_CANCELLED');});if(!rows.some(row=>row.groupCode===value.peerUin))continue;}catch{continue;}}
-          else if(!isFriend(value.uid)||isId(value.peerUin)&&sender!==value.peerUin)continue;
+          else if((!isFriend(value.uid) && !await currentFriend(value.uid,sender)) || isId(value.peerUin)&&sender!==value.peerUin)continue;
           if (value.details.quotedUid || !value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
             await enrichIdentity(value.details, value.senderUid);
           if(!incomingCurrent(value))continue;
@@ -220,7 +237,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
         if (peerUin !== senderUin) { diagnostic('inbound_rejected', 3); continue; }
         if (senderUin === self.uin || value.uid === self.uid) { diagnostic('inbound_rejected', 4); continue; }
-        if (!isFriend(value.uid)) { diagnostic('inbound_rejected', 6); continue; }
+        if (!isFriend(value.uid) && !await currentFriend(value.uid, senderUin)) { diagnostic('inbound_rejected', 6); continue; }
         if (!value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
           await enrichIdentity(value.details, value.uid);
         if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
@@ -241,7 +258,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       try {
         if(record&&(record.chatType===2||record.chatType===1&&(!Array.isArray(record.elements)||!record.elements.length||record.elements.some(item=>item?.elementType!==1 || item?.textElement?.linkInfo || [2,4].includes(item?.textElement?.atType))))){
           const chatType=record.chatType,uid=record.peerUid,senderUid=record.senderUid;
-          if(!isUid(senderUid)||senderUid===self.uid||chatType===2&&!isId(uid)||chatType===1&&(!isUid(uid)||uid!==senderUid||!isFriend(uid)))continue;
+          if(!isUid(senderUid)||senderUid===self.uid||chatType===2&&!isId(uid)||chatType===1&&(!isUid(uid)||uid!==senderUid||!canCheckFriend(uid)))continue;
           const peerUin=chatType===2?uid:record.peerUin;if(!isId(peerUin)&&!(chatType===1&&missingUin(peerUin)))continue;
           const content=normalizedElements(record.elements),timestamp=Number(record.msgTime),msgId=record.msgId;
           if(typeof msgId!=='string'||!msgId||msgId.length>200||!Number.isSafeInteger(timestamp)||timestamp<0||timestamp>Math.floor(now()/1000)+300||!content.text.trim()&&!content.attachments.length)continue;
@@ -250,7 +267,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         }
         if (!record || record.chatType !== 1) { diagnostic('inbound_rejected', 1); continue; }
         const peerUin = record.peerUin, senderUin = record.senderUin, uid = record.peerUid, senderUid = record.senderUid;
-        const rejected = (!isId(peerUin) && !missingUin(peerUin)) || (!isId(senderUin) && !missingUin(senderUin)) ? 2 : isId(peerUin) && isId(senderUin) && peerUin !== senderUin ? 3 : senderUin === self.uin || uid === self.uid ? 4 : !isUid(uid) || senderUid !== uid ? 5 : !isFriend(uid) ? 6 : 0;
+        const rejected = (!isId(peerUin) && !missingUin(peerUin)) || (!isId(senderUin) && !missingUin(senderUin)) ? 2 : isId(peerUin) && isId(senderUin) && peerUin !== senderUin ? 3 : senderUin === self.uin || uid === self.uid ? 4 : !isUid(uid) || senderUid !== uid ? 5 : !canCheckFriend(uid) ? 6 : 0;
         if (rejected) { diagnostic('inbound_rejected', rejected); continue; }
         const msgId = record.msgId, msgTime = record.msgTime, elements = record.elements;
         if (typeof msgId !== 'string' || !msgId || msgId.length > 200) { diagnostic('inbound_rejected', 7); continue; }
@@ -439,8 +456,9 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const group=groupCode(peerId);
     if(group){const joined=(await groupsNow(requireConnection)).find(row=>row.groupCode===group);if(!joined)throw issue('PEER_UNVERIFIED');return{chatType:2,peerUid:group,guildId:'',joined};}
     if(!isId(peerId)||peerId===self.uin)throw issue('INPUT');
-    const map=await session.getProfileService().getUidByUin('momo-private-recipient',[peerId]);requireConnection();const uid=map instanceof Map?map.get(peerId):null;
-    if(!isUid(uid)||!isFriend(uid))throw issue('PEER_UNVERIFIED');return{chatType:1,peerUid:uid,guildId:''};
+    const uid = await contactUid(peerId, requireConnection);
+    if (!await currentFriend(uid, peerId, requireConnection)) throw issue('PEER_UNVERIFIED');
+    return {chatType:1,peerUid:uid,guildId:''};
   }
   const peerArgument = peer => ({chatType:peer.chatType,peerUid:peer.peerUid,guildId:''});
   function visibleLink(value) {
@@ -595,7 +613,9 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       await enrichIdentity(details, row.senderUid);
       requireConnection();
       const {nickname, remark, groupCard, groupName, replyMessageId, quotedSequence, quotedSenderId} = details;
-      out.push({messageId:row.msgId,messageSequence:messageNumber(row.msgSeq),senderId:sender,time:trimText(row.msgTime,20),
+      const ownStatus = row.senderUid === self.uid && [0,1,2,3].includes(row.sendStatus)
+        ? {nativeSendStatus:row.sendStatus} : {};
+      out.push({...ownStatus,messageId:row.msgId,messageSequence:messageNumber(row.msgSeq),senderId:sender,time:trimText(row.msgTime,20),
         nickname,remark,groupCard,groupName,replyMessageId,quotedSequence,quotedSenderId,...content});
     }
     return out;
@@ -707,16 +727,43 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   }
   const textElement = content => ({ elementType: 1, elementId: '',
     textElement: { content, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } });
-  function prepareMedia(p) {
-      if(typeof p.name!=='string'||!p.name||p.name.length>160||/[\\/\x00-\x1f]/.test(p.name)||typeof p.mime!=='string'||p.mime.length>100||typeof p.dataBase64!=='string'||p.dataBase64.length>12*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.dataBase64))throw issue('INPUT');
-      const bytes=Buffer.from(p.dataBase64,'base64');if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==p.dataBase64)throw issue('INPUT');
-      const dir=privateMediaDir('outbox');const stagedFile=path.join(dir,'momo-media-'+require('node:crypto').randomUUID());fs.writeFileSync(stagedFile,bytes,{flag:'wx',mode:0o600});
-      // Media bytes are uploaded as native QQ attachments. Never treat the
-      // MIME label or filename as a native executable path or remote URL.
-      const image=imageInfo(bytes);
-      if(p.mime.startsWith('image/')&&!image){fs.rmSync(stagedFile,{force:true});throw issue('INPUT');}
-      const elements=image?[{elementType:2,elementId:'',picElement:{md5HexStr:require('node:crypto').createHash('md5').update(bytes).digest('hex'),fileSize:String(bytes.length),picWidth:image.width,picHeight:image.height,fileName:p.name,sourcePath:stagedFile,original:true,picType:image.picType??1000,picSubType:0,fileUuid:'',fileSubId:'',thumbFileSize:0,summary:''}}]:[{elementType:3,elementId:'',fileElement:{fileName:p.name,folderId:'',filePath:stagedFile,fileSize:String(bytes.length)}}];
-      return { elements, stagedFile };
+  function nativeImagePath(bytes, image, subtype, fallback) {
+    const service = session.getMsgService();
+    if (typeof service.getRichMediaFilePathForGuild !== 'function') return fallback;
+    const digest = require('node:crypto').createHash('md5').update(bytes).digest('hex');
+    const extension = image.mime.split('/')[1];
+    const file = service.getRichMediaFilePathForGuild({
+      md5HexStr:digest, fileName:digest + '.' + extension, elementType:2, elementSubType:subtype,
+      thumbSize:0, needCreate:true, downloadType:1, file_uuid:'',
+    });
+    // QQ owns and may reuse this content-addressed cache entry after the send.
+    if (typeof file !== 'string' || path.normalize(file) !== file || !file.startsWith(dataRoot + path.sep) ||
+        !/\/nt_data\/(?:Pic|Emoji)\//.test(file) || fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw issue('RESOURCE_INVALID');
+    try {
+      fs.copyFileSync(fallback, file, fs.constants.COPYFILE_EXCL);
+    } catch (error) {
+      if (error.code !== 'EEXIST' || !readNativeFile(file, bytes.length, digest).equals(bytes)) throw issue('RESOURCE_INVALID');
+    }
+    return file;
+  }
+  function prepareMedia(p, picSubType=0) {
+    if (typeof p.name !== 'string' || !p.name || p.name.length > 160 || /[\\/\x00-\x1f]/.test(p.name) ||
+        typeof p.mime !== 'string' || p.mime.length > 100 || typeof p.dataBase64 !== 'string' ||
+        p.dataBase64.length > 12*1024*1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.dataBase64)) throw issue('INPUT');
+    const bytes = Buffer.from(p.dataBase64, 'base64');
+    if (!bytes.length || bytes.length > 8*1024*1024 || bytes.toString('base64') !== p.dataBase64) throw issue('INPUT');
+    const image = imageInfo(bytes);
+    if (p.mime.startsWith('image/') && !image) throw issue('INPUT');
+    const stagedFile = path.join(privateMediaDir('outbox'), 'momo-media-' + require('node:crypto').randomUUID());
+    fs.writeFileSync(stagedFile, bytes, {flag:'wx', mode:0o600});
+    try {
+      if (!image) return {stagedFile, elements:[{elementType:3, elementId:'', fileElement:{fileName:p.name,folderId:'',filePath:stagedFile,fileSize:String(bytes.length)}}]};
+      const sourcePath = nativeImagePath(bytes, image, picSubType, stagedFile);
+      const picture = {md5HexStr:require('node:crypto').createHash('md5').update(bytes).digest('hex'),
+        fileSize:String(bytes.length), picWidth:image.width, picHeight:image.height, fileName:p.name, sourcePath,
+        original:true, picType:image.picType ?? 1000, picSubType, fileUuid:'', fileSubId:'', thumbFileSize:0, summary:''};
+      return {stagedFile, elements:[{elementType:2, elementId:'', picElement:picture}]};
+    } catch (error) { cleanupStaged(stagedFile); throw error; }
   }
   function cleanupStaged(file) {
     if (!file) return;
@@ -847,8 +894,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     requireConnection();
     const info=imageInfo(bytes);
     const extension=info.mime.split('/')[1];
-    const prepared=prepareMedia({name:'sticker.'+extension,mime:info.mime,dataBase64:bytes.toString('base64')});
-    prepared.elements[0].picElement.picSubType=1;
+    const prepared=prepareMedia({name:'sticker.'+extension,mime:info.mime,dataBase64:bytes.toString('base64')},1);
     prepared.elements[0].picElement.summary=trimText(row.desc||row.modifyWord||row.ocrWord,80);
     return prepared;
   }
@@ -956,7 +1002,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         take(result?.uidInfo);
       }
       if (resolved.size < peerIds.length) {
-        take(await profile.getUidByUin('momo-contact-profile', missing()));
+        try { take(await profile.getUidByUin('momo-contact-profile', missing())); }
+        catch { /* A cold forward index can still be resolved through the active roster. */ }
         requireConnection();
       }
     };
@@ -1138,9 +1185,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       return;
     }
     if (action === 'contacts.get' || action === 'contacts.remark') {
-      const uid = await contactUid(p.peerId, requireConnection);
+      const {peerUid:uid} = await nativePeer(p.peerId, requireConnection);
       if (action === 'contacts.remark') {
-        if (!isFriend(uid)) throw issue('PEER_UNVERIFIED');
         if (typeof p.remark !== 'string' || p.remark.length > 80 || p.remark.includes('\0')) throw issue('INPUT');
         const service = session.getBuddyService();
         if (typeof service.setBuddyRemark !== 'function' || typeof service.getBuddyRemark !== 'function') throw issue('PROVIDER_REJECTED');
@@ -1148,7 +1194,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         sdkResult(await service.setBuddyRemark({ uid, remark: p.remark }));
         for (let attempt = 0; attempt < 5; attempt++) {
           requireConnection();
-          if (isFriend(uid) && await readFriendRemark(uid, requireConnection) === p.remark) {
+          if (await currentFriend(uid, p.peerId, requireConnection) && await readFriendRemark(uid, requireConnection) === p.remark) {
             reply(echo, { peerId: p.peerId, remark: p.remark });
             return;
           }
@@ -1156,12 +1202,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         }
         throw issue('OUTCOME_UNKNOWN');
       }
-      let remark = await readFriendRemark(uid, requireConnection);
-      if (!isFriend(uid) && !remark && typeof session.getBuddyService().getBuddyListV2 === 'function') {
-        await session.getBuddyService().getBuddyListV2('0', true, 0);
-        requireConnection();
-        remark = await readFriendRemark(uid, requireConnection);
-      }
+      const remark = await readFriendRemark(uid, requireConnection);
       const records = await session.getProfileService().getCoreAndBaseInfo('nodeStore', [uid]);
       requireConnection();
       const profile = records instanceof Map ? records.get(uid) : null;
@@ -1172,10 +1213,6 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         throw issue('PEER_UNVERIFIED');
       }
       const label = trimText(remark ?? core?.remark, 160);
-      if (!isFriend(uid) && !label) {
-        diagnostic('contact_lookup', 3);
-        throw issue('PEER_UNVERIFIED');
-      }
       diagnostic('contact_lookup', label ? 4 : 5);
       reply(echo, { peerId: p.peerId, nickname: trimText(core?.nick, 160), remark: label });
       return;
@@ -1185,10 +1222,36 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const rows=sdkResult(await session.getBuddyService().getBuddyListV2('0',true,0));requireConnection();
       if(!Array.isArray(rows.data)||rows.data.length>1000)throw issue('INPUT');let uids=[...new Set(rows.data.flatMap(row=>Array.isArray(row.buddyUids)?row.buddyUids.filter(uid=>isUid(uid)&&uid!==self.uid):[]))];
       if(uids.length>10000)throw issue('INBOX_CAPACITY');
-      if(scope){const mapping=await session.getProfileService().getUidByUin('momo-contacts-scope',[...scope]);requireConnection();if(!(mapping instanceof Map))throw issue('INPUT');const allowed=new Set([...mapping.values()].filter(isUid));uids=uids.filter(uid=>allowed.has(uid));}
-      const infos=await session.getProfileService().getCoreAndBaseInfo('nodeStore',uids);requireConnection();
-      if(!(infos instanceof Map))throw issue('INPUT');const contacts=[];
-      for(const uid of uids){const info=infos.get(uid),core=info?.coreInfo??info;if((!scope||scope.has(core?.uin))&&uid!==self.uid&&core?.uin!==self.uin&&isId(core?.uin)&&(core.uid===undefined||core.uid===uid)&&isFriend(uid))contacts.push({peerId:core.uin,name:trimText(core.nick),remark:trimText(core.remark)});}
+      const verifiedNumbers = new Map();
+      if (scope) {
+        const mapping = await contactUids([...scope], requireConnection);
+        for (const [id, uid] of mapping) verifiedNumbers.set(uid,id);
+        uids = uids.filter(uid => verifiedNumbers.has(uid));
+      }
+      const buddy = session.getBuddyService();
+      const contacts = [];
+      for (let offset=0; offset<uids.length; offset+=200) {
+        const batch = uids.slice(offset,offset+200);
+        const [infos, remarks, names] = await Promise.all([
+          session.getProfileService().getCoreAndBaseInfo('nodeStore',batch),
+          buddy.getBuddyRemark?.(batch), buddy.getBuddyNick?.(batch)
+        ]);
+        requireConnection();
+        if (!(infos instanceof Map)) throw issue('PROVIDER_REJECTED');
+        const coreOf = uid => infos.get(uid)?.coreInfo ?? infos.get(uid);
+        const missing = batch.filter(uid => !isId(coreOf(uid)?.uin) && !verifiedNumbers.has(uid));
+        if (missing.length) {
+          const resolved = await session.getUixConvertService().getUin(missing);
+          requireConnection();
+          for (const uid of missing) verifiedNumbers.set(uid,resolved?.uinInfo?.get(uid));
+        }
+        for (const uid of batch) {
+          const core = coreOf(uid);
+          const id = isId(core?.uin) ? core.uin : verifiedNumbers.get(uid);
+          if (!isId(id) || id===self.uin || core?.uid && core.uid!==uid || scope && verifiedNumbers.get(uid)!==id) continue;
+          contacts.push({peerId:id,name:trimText(names?.get(uid) ?? core?.nick),remark:trimText(remarks?.get(uid) ?? core?.remark)});
+        }
+      }
       reply(echo,pageResult('contacts',contacts,p,200));return;
     }
     if(action==='groups.list'){
@@ -1307,7 +1370,10 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const { elements, stagedFile } = prepared;
     const messages=session.getMsgService();let unique;try{unique=String(await messages.generateMsgUniqueId(peer.chatType,session.getMSFService().getServerTime()));requireConnection();}catch(cause){cleanupStaged(stagedFile);throw cause;}
     if(!unique||outgoing.has(unique)||outgoing.size>=512){cleanupStaged(stagedFile);throw issue('NATIVE_CORRELATION_FAILED');}
-    try{await commitOperation(admission,requireConnection);}catch(cause){cleanupStaged(stagedFile);throw cause;}
+    try {
+      if (peer.chatType === 1 && !await currentFriend(peer.peerUid, p.peerId, requireConnection)) throw issue('PEER_UNVERIFIED');
+      await commitOperation(admission,requireConnection);
+    } catch(cause) { cleanupStaged(stagedFile);throw cause; }
     if(outgoing.has(unique)){cleanupStaged(stagedFile);throw issue('NATIVE_CORRELATION_FAILED');}
     seen.add('send:'+echo);outgoing.set(unique,{echo,peerUid:peer.peerUid,chatType:peer.chatType,stagedFile,done:false});
     try{const destination={...peerArgument(peer),guildId:unique};
@@ -1336,16 +1402,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (seen.has('send:' + echo)) return { attemptId };
     if (seen.size >= 10000 || outgoing.size >= 512) throw issue('INBOX_CAPACITY');
     await verifyLiveIdentity();
-    const map = await session.getProfileService().getUidByUin('momo-private-recipient', [params.params.user_id]);
-    requireConnection();
-    const peerUid = map instanceof Map ? map.get(params.params.user_id) : null;
-    if (!isUid(peerUid) || !isFriend(peerUid)) throw issue('PEER_UNVERIFIED');
+    const {peerUid} = await nativePeer(params.params.user_id, requireConnection);
     const messages = session.getMsgService();
     const unique = String(await messages.generateMsgUniqueId(1, session.getMSFService().getServerTime()));
     // Nothing asynchronous may intervene between this final ownership check
     // and the native side effect. Cancel can happen during either lookup.
     requireConnection();
-    if (!isFriend(peerUid)) throw issue('PEER_UNVERIFIED');
+    if (!await currentFriend(peerUid, params.params.user_id, requireConnection)) throw issue('PEER_UNVERIFIED');
     if (!unique || outgoing.has(unique)) throw issue('NATIVE_CORRELATION_FAILED');
     await commitOperation(operation,requireConnection);
     seen.add('send:' + echo); outgoing.set(unique, { echo, peerUid, done: false });
