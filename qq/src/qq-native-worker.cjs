@@ -131,7 +131,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const { pending, messageId, sequence } = outcome;
       if (outgoing.get(key) !== pending || pending.done) continue;
       pending.done = true; outgoing.delete(key);
-      if(pending.stagedFile)try{fs.rmSync(pending.stagedFile,{force:true});}catch{}
+      if(pending.stagedFile)try{cleanupStaged(pending.stagedFile);}catch{}
       reply(pending.echo, messageId ? { message_id: messageId, ...(sequence && pending.chatType === 2 ? { message_seq: sequence } : {}) } : {}, !messageId);
     }
   }
@@ -148,6 +148,9 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       remark: isFriend(record.senderUid) ? trimText(record.sendRemarkName, 160) || undefined : undefined,
       ...(record.chatType === 2 ? { groupCard: trimText(record.sendMemberName, 160), groupName: trimText(record.peerName, 160) } : {}),
       replyMessageId: messageNumber(quote?.replayMsgId) ?? messageNumber(quote?.sourceMsgIdInRecords),
+      quotedSequence: messageNumber(quote?.replayMsgSeq),
+      quotedUid: isUid(quote?.senderUidStr) ? quote.senderUidStr : undefined,
+      quotedSenderId: !isUid(quote?.senderUidStr) && isId(quote?.senderUid) ? quote.senderUid : undefined,
       replySequence: record.chatType === 2 && quote?.senderUidStr === self.uid ? messageNumber(quote.replayMsgSeq) : undefined,
       mentionedSelf: record.chatType === 2 && elements.some(item => {
         const mention = item?.textElement;
@@ -155,6 +158,22 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
           (mention.atNtUid === self.uid || (!isUid(mention.atNtUid) && mention.atUid === self.uin));
       }),
     };
+  }
+  async function enrichIdentity(details, senderUid) {
+    if (details.quotedUid === self.uid) details.quotedSenderId = self.uin;
+    else if (details.quotedUid) {
+      try {
+        const resolved = await session.getUixConvertService().getUin([details.quotedUid]);
+        const id = resolved?.uinInfo?.get(details.quotedUid);
+        if (isId(id)) details.quotedSenderId = id;
+      } catch { /* A missing quote author does not invalidate the incoming message. */ }
+    }
+    if (!details.remark && isFriend(senderUid)) {
+      try {
+        const remarks = await session.getBuddyService().getBuddyRemark?.([senderUid]);
+        details.remark = trimText(remarks?.get(senderUid), 160) || undefined;
+      } catch { /* QQ may not have populated its contact index yet. */ }
+    }
   }
   const incomingKey = value => `in:${value.chatType??1}:${value.peerUin??value.uid}:${value.msgId}`;
   async function drainIncoming() {
@@ -171,11 +190,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
           if(!incomingCurrent(value)||!isId(sender)||sender===self.uin)continue;
           if(value.chatType===2){try{const rows=await groupsNow(()=>{if(!incomingCurrent(value))throw issue('ATTEMPT_CANCELLED');});if(!rows.some(row=>row.groupCode===value.peerUin))continue;}catch{continue;}}
           else if(!isFriend(value.uid)||isId(value.peerUin)&&sender!==value.peerUin)continue;
+          if (value.details.quotedUid || !value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
+            await enrichIdentity(value.details, value.senderUid);
           if(!incomingCurrent(value))continue;
           if(seen.size>=10000){inboundQueue.length=0;fail('INBOX_CAPACITY');return;}
           seen.add(incomingKey(value));
           const parts=value.segments.map(item=>item.type==='text'?item:{...item,data:{...item.data,message_id:value.msgId}});
-          wire({post_type:'message',message_type:value.chatType===2?'group':'private',sub_type:value.chatType===2?'normal':'friend',time:value.timestamp,self_id:self.uin,user_id:sender,...(value.chatType===2?{group_id:value.peerUin}:{}),sender:{user_id:sender,nickname:value.details.nickname,remark:value.details.remark,card:value.details.groupCard},group_name:value.details.groupName,mentioned_self:value.details.mentionedSelf,reply_message_id:value.details.replyMessageId,reply_sequence:value.details.replySequence,message_id:value.msgId,raw_message:value.text,message:parts,message_parts:value.parts});
+          wire({post_type:'message',message_type:value.chatType===2?'group':'private',sub_type:value.chatType===2?'normal':'friend',time:value.timestamp,self_id:self.uin,user_id:sender,...(value.chatType===2?{group_id:value.peerUin}:{}),sender:{user_id:sender,nickname:value.details.nickname,remark:value.details.remark,card:value.details.groupCard},group_name:value.details.groupName,mentioned_self:value.details.mentionedSelf,reply_message_id:value.details.replyMessageId,reply_sequence:value.details.replySequence,quoted_sequence:value.details.quotedSequence,quoted_sender_id:value.details.quotedSenderId,message_id:value.msgId,raw_message:value.text,message:parts,message_parts:value.parts});
           continue;
         }
         let peerUin = value.peerUin, senderUin = value.senderUin;
@@ -200,11 +221,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         if (peerUin !== senderUin) { diagnostic('inbound_rejected', 3); continue; }
         if (senderUin === self.uin || value.uid === self.uid) { diagnostic('inbound_rejected', 4); continue; }
         if (!isFriend(value.uid)) { diagnostic('inbound_rejected', 6); continue; }
+        if (!value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
+          await enrichIdentity(value.details, value.uid);
         if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
         if (seen.size >= 10000) { inboundQueue.length = 0; fail('INBOX_CAPACITY'); return; }
         seen.add(incomingKey(value));
         diagnostic('inbound_accepted');
-        wire({ post_type: 'message', message_type: 'private', sub_type: 'friend', time: value.timestamp, self_id: self.uin, user_id: peerUin, sender: { user_id: senderUin, nickname: value.details.nickname, ...(value.details.remark ? { remark: value.details.remark } : {}) }, message_id: value.msgId, raw_message: value.text, message: [{ type: 'text', data: { text: value.text } }] });
+        wire({ post_type: 'message', message_type: 'private', sub_type: 'friend', time: value.timestamp, self_id: self.uin, user_id: peerUin, sender: { user_id: senderUin, nickname: value.details.nickname, ...(value.details.remark ? { remark: value.details.remark } : {}) }, message_id: value.msgId, raw_message: value.text, message_parts: value.parts, message: [{ type: 'text', data: { text: value.text } }] });
       }
     } finally { inboundRunning = false; }
   }
@@ -241,7 +264,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         if (!valid) { diagnostic('inbound_rejected', 8); continue; }
         const timestamp = typeof msgTime === 'string' && /^[1-9]\d{0,12}$/.test(msgTime) ? Number(msgTime) : NaN;
         if (!Number.isSafeInteger(timestamp) || timestamp > Math.floor(now() / 1000) + 300) { diagnostic('inbound_rejected', 9); continue; }
-        const value = { attemptId, self, uid, peerUin, senderUin, msgId, timestamp, text, details: messageDetails(record) };
+        const value = { attemptId, self, uid, peerUin, senderUin, msgId, timestamp, text, parts: normalizedElements(elements).parts, details: messageDetails(record) };
         if (!text.trim() || text.length > 32000 || seen.has(incomingKey(value))) { diagnostic('inbound_rejected', 10); continue; }
         inboundQueue.push(value);
         void drainIncoming().catch(() => { inboundQueue.length = 0; fail('NATIVE_SESSION_FAILED'); });
@@ -323,7 +346,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (expected !== undefined && expected !== null && !isId(expected)) throw issue('INPUT');
     if (attemptId && value !== attemptId) throw issue('FRESH_PROCESS_REQUIRED');
     if (prepared) { requireAttempt(value); return { attemptId }; }
-    for(const name of ['outbox','downloads']){const dir=path.join(dataRoot,name);try{const stat=fs.lstatSync(dir);if(stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync(dir)===path.join(fs.realpathSync(dataRoot),name)){for(const file of fs.readdirSync(dir)){if(/^momo-media-[0-9a-f-]{36}$/.test(file)){try{fs.rmSync(path.join(dir,file),{force:true});}catch{}}}}}catch{}}
+    for(const name of ['outbox','downloads']){const dir=path.join(dataRoot,name);try{const stat=fs.lstatSync(dir);if(stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync(dir)===path.join(fs.realpathSync(dataRoot),name)){for(const file of fs.readdirSync(dir)){if(/^momo-media-[0-9a-f-]{36}(?:\.jpg)?$/.test(file)){try{fs.rmSync(path.join(dir,file),{force:true});}catch{}}}}}catch{}}
     attemptId = value; expectedSelfId = expected ?? null; restoreSession = restore; active = true; prepared = true;
     diagnostic('prepare');
     // This native listener initializes event dispatch for a standalone host.
@@ -420,28 +443,58 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if(!isUid(uid)||!isFriend(uid))throw issue('PEER_UNVERIFIED');return{chatType:1,peerUid:uid,guildId:''};
   }
   const peerArgument = peer => ({chatType:peer.chatType,peerUid:peer.peerUid,guildId:''});
-  function visibleElementText(item) {
-    // Surface only text QQ already displays. Never expose native command payloads,
-    // payment instructions, opaque location extras or URLs embedded in card JSON.
+  function visibleLink(value) {
+    if (typeof value !== 'string' || value.length > 2048 || !/^https?:\/\//i.test(value) || /[\s\x00-\x1f]/.test(value)) return null;
+    try {
+      const url = new URL(value);
+      return url.hostname && !url.username && !url.password ? value : null;
+    } catch { return null; }
+  }
+  function arkContent(element) {
+    const raw = element?.bytesData;
+    if (typeof raw !== 'string' || raw.length > 65536) return null;
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  function xmlPreview(raw) {
+    if (typeof raw !== 'string' || raw.length > 65536) return '';
+    // QQ's visible title/summary nodes only, without dereferencing XML resources.
+    const fields = raw.matchAll(/<(title|summary)\b[^>]*>([^<>]{1,600})<\/\1>/gi);
+    return [...fields].slice(0, 8).map(match => match[2].replace(/&(amp|lt|gt|quot|apos);/g,
+      (_, name) => ({amp:'&', lt:'<', gt:'>', quot:'"', apos:"'"})[name])).join(' · ').slice(0, 600);
+  }
+  function buttonLabels(rows) {
+    if (!Array.isArray(rows)) return '';
+    return rows.slice(0, 12).flatMap(row => Array.isArray(row?.buttons)
+      ? row.buttons.slice(0, 12).map(button => trimText(button?.label, 80)).filter(Boolean) : []
+    ).join(' · ').slice(0, 600);
+  }
+  function visibleElementText(item, card) {
     switch (item?.elementType) {
-      case 10: {
-        const raw = item.arkElement?.bytesData;
-        if (typeof raw !== 'string' || raw.length > 65536) return '';
-        try {
-          const card = JSON.parse(raw);
-          return trimText(card?.meta?.news?.title, 600) || trimText(card?.meta?.detail_1?.title, 600) ||
-            trimText(card?.prompt, 600);
-        } catch { return ''; }
+      case 8: return trimText(item.grayTipElement?.jsonGrayTipElement?.recentAbstract, 600) ||
+        trimText(item.grayTipElement?.revokeElement?.wording, 600);
+      case 10: return trimText(card?.meta?.news?.title, 600) || trimText(card?.meta?.detail_1?.title, 600) ||
+        trimText(card?.prompt, 600);
+      case 13: return xmlPreview(item.structLongMsgElement?.xmlContent);
+      case 16: return xmlPreview(item.multiForwardMsgElement?.xmlContent);
+      case 17: return buttonLabels(item.inlineKeyboardElement?.rows);
+      case 19: return trimText(item.calendarElement?.summary, 600) || trimText(item.calendarElement?.msg, 600);
+      case 20: {
+        const players = item.yoloGameResultElement?.UserInfo;
+        if (!Array.isArray(players)) return '';
+        return players.slice(0, 16).filter(player => Number.isSafeInteger(player?.rank) && Number.isSafeInteger(player?.result))
+          .map(player => '#' + player.rank + ' · ' + player.result).join(', ');
       }
-      case 19: return trimText(item.calendarElement?.summary, 600);
       case 21: return trimText(item.avRecordElement?.text, 600);
-      case 23: return trimText(item.tofuRecordElement?.descriptionContent, 600);
+      case 23: case 26: return trimText(item.tofuRecordElement?.descriptionContent, 600);
+      case 24: return trimText(item.faceBubbleElement?.faceSummary, 600) || trimText(item.faceBubbleElement?.content, 600);
       case 28: return trimText(item.shareLocationElement?.text, 600);
       case 29: return trimText(item.taskTopMsgElement?.msgTitle, 600) || trimText(item.taskTopMsgElement?.msgSummary, 600);
+      case 43: return buttonLabels(item.recommendedMsgElement?.rows);
+      case 44: return buttonLabels(item.actionBarElement?.rows);
       default: return '';
     }
   }
-  function normalizedElements(elements) {
+  function normalizedElements(elements, startIndex = 0) {
     const attachments=[],segments=[],summary=[],parts=[];let remaining=15000,truncated=false;
     const add=text=>{
       const bounded=trimText(text,remaining);remaining-=bounded.length;
@@ -451,33 +504,40 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     };
     const labels={2:'图片',3:'文件',4:'语音',5:'视频',7:'回复引用',8:'系统提示',9:'红包或支付消息',10:'卡片',12:'礼物',13:'长消息',14:'Markdown',15:'动图',16:'转发消息',17:'按钮消息',18:'礼物',19:'日程',20:'互动游戏',21:'通话记录',22:'动态',23:'在线文件',24:'表情气泡',27:'表情气泡',28:'位置',29:'任务',30:'在线文件夹'};
     if(!Array.isArray(elements)||!elements.length)add('[QQ消息：内容暂无法读取]');
-    for(const item of (Array.isArray(elements)?elements.slice(0,256):[])){
+    const batch = Array.isArray(elements) ? elements.slice(0, 256) : [];
+    for (const [index, item] of batch.entries()) {
+      const appendPart = part => {
+        part.partIndex = startIndex + index;
+        if (Number.isSafeInteger(item?.elementType) && item.elementType >= 0) part.nativeType = item.elementType;
+        if (typeof item?.elementId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)) part.elementId = item.elementId;
+        parts.push(part);
+      };
       const type=item?.elementType;
       if (type === 1) {
         const text = item.textElement?.content;
         const url = item.textElement?.linkInfo?.url;
         if (typeof text === 'string') {
-          const safeUrl = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
-          if (safeUrl) parts.push({ type: 'link', url: trimText(safeUrl, 2048), text: trimText(text, 800) });
-          else if (item.textElement?.atType === 1) parts.push({ type: 'mention_all' });
-          else if ([2,4].includes(item.textElement?.atType) && isId(item.textElement?.atUid)) parts.push({ type: 'mention', qqId: item.textElement.atUid });
-          else parts.push({ type: 'text', text: trimText(text, Math.min(remaining, 3000)) });
+          const safeUrl = visibleLink(url) || visibleLink(text.trim());
+          if (safeUrl) appendPart({ type: 'link', url: trimText(safeUrl, 2048), text: trimText(text, 800) });
+          else if (item.textElement?.atType === 1) appendPart({ type: 'mention_all' });
+          else if ([2,4].includes(item.textElement?.atType) && isId(item.textElement?.atUid)) appendPart({ type: 'mention', qqId: item.textElement.atUid });
+          else appendPart({ type: 'text', text: trimText(text, Math.min(remaining, 3000)) });
           add(text);
         } else {
-          parts.push({ type: 'text', contentStatus: 'unavailable' });
+          appendPart({ type: 'text', contentStatus: 'unavailable' });
           add('[QQ文本：内容暂无法读取]');
         }
         continue;
       }
       if (type === 14 && typeof (item.markdownElement?.content ?? item.markdownElement?.markdown) === 'string') {
         const text = item.markdownElement.content ?? item.markdownElement.markdown;
-        parts.push({ type: 'markdown', text: trimText(text, Math.min(remaining, 3000)) });
+        appendPart({ type: 'markdown', text: trimText(text, Math.min(remaining, 3000)) });
         add(text);
         continue;
       }
       if (type === 7) {
         const ref = messageNumber(item.replyElement?.replayMsgId) ?? messageNumber(item.replyElement?.sourceMsgIdInRecords);
-        parts.push({ type: 'quote', ...(ref ? { messageId: ref } : { contentStatus: 'unavailable' }) });
+        appendPart({ type: 'quote', ...(ref ? { messageId: ref } : { contentStatus: 'unavailable' }) });
         add('[QQ回复引用]');
         continue;
       }
@@ -486,17 +546,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const kind=isImageFile?'image':({2:'image',3:'file',4:'audio',5:'video',6:'image',11:'image',15:'image',27:'image'})[type];
         const data=item.picElement??item.fileElement??item.pttElement??item.videoElement??{};
         const label=labels[type]||'表情';
-        const name=trimText(item.picElement?.summary||data.fileName||item.marketFaceElement?.faceName||item.faceElement?.faceText||label,160);
+        const name=trimText(item.picElement?.summary||data.fileName||item.marketFaceElement?.faceName||item.faceElement?.faceText||item.faceBubbleElement?.faceSummary||item.faceBubbleElement?.yellowFaceInfo?.text||label,160);
         const size=Number(data.fileSize??0);
         const partType = type === 11 || type === 2 && item.picElement?.picSubType === 1 ? 'sticker' : type === 15 ? 'animation' : type === 6 || type === 27 ? 'face' : kind;
-        const faceId = item.faceElement?.faceIndex;
+        const faceId = item.faceElement?.faceIndex ?? item.faceBubbleElement?.yellowFaceInfo?.index;
         const detail = { type: partType, name, ...(Number.isInteger(faceId) && faceId >= 0 ? { faceId } : {}) };
         if(typeof item.elementId==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)&&attachments.length<10){
           const attachment={elementId:item.elementId,kind,name,size:Number.isSafeInteger(size)&&size>=0?size:0};attachments.push(attachment);
-          parts.push({ ...detail, elementId: attachment.elementId, size: attachment.size });
+          appendPart({ ...detail, elementId: attachment.elementId, size: attachment.size });
           segments.push({type:kind,data:{element_id:attachment.elementId,name,size:attachment.size}});summary.push('[QQ'+label+': '+name+']');
         } else {
-          parts.push({ ...detail, ...(type === 6 && Number.isInteger(faceId) ? {} : { contentStatus: 'unavailable' }) });
+          appendPart({ ...detail, ...(type === 6 && Number.isInteger(faceId) ? {} : { contentStatus: 'unavailable' }) });
           add('[QQ'+label+': '+name+']');
         }
         continue;
@@ -504,10 +564,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const other = {8:'system',9:'payment',10:'card',12:'gift',13:'long_message',14:'markdown',
         16:'forward',17:'interactive',18:'gift',19:'calendar',20:'game',21:'call',22:'feed',
         23:'online_file',24:'bubble',25:'activity',26:'online_file',28:'location',29:'task',30:'folder',43:'recommended',44:'action'};
-      const preview = visibleElementText(item);
-      const label = labels[type] || '消息类型 '+(Number.isInteger(type) ? type : '未知');
-      parts.push({type: other[type] ?? 'unknown', ...(Number.isInteger(type) ? {nativeType:type} : {}),
-                  ...(preview ? {text:preview} : {contentStatus:'unavailable'})});
+      const card = type === 10 ? arkContent(item.arkElement) : null;
+      const isForwardCard = card?.app === 'com.tencent.multimsg';
+      const preview = visibleElementText(item, card);
+      const label = (isForwardCard ? labels[16] : labels[type]) || '消息类型 '+(Number.isInteger(type) ? type : '未知');
+      const url = visibleLink(card?.meta?.news?.jumpUrl) || visibleLink(card?.meta?.detail_1?.url) || visibleLink(card?.meta?.music?.jumpUrl);
+      appendPart({type: isForwardCard ? 'forward' : other[type] ?? 'unknown',
+                  ...(url ? {url} : {}), ...(preview ? {text:preview} : url ? {} : {contentStatus:'unavailable'})});
       add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']');
     }
     if(truncated||Array.isArray(elements)&&elements.length>256)segments.push({type:'text',data:{text:'[QQ消息较长，部分内容未展开]'}});
@@ -516,17 +579,87 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (truncated || (Array.isArray(elements) && elements.length > 256)) parts.push({ type: 'truncated', contentStatus: 'unavailable' });
     return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
   }
-  async function normalizedHistory(rows,peer,requireConnection){
+  async function normalizedHistory(rows,peer,requireConnection,partOffset=0){
     if(!Array.isArray(rows)||rows.length>1000)throw issue('INPUT');const out=[];
     for(const row of rows){
       if(row?.chatType!==peer.chatType||row.peerUid!==peer.peerUid||typeof row.msgId!=='string')continue;
       let sender=row.senderUid===self.uid?self.uin:row.senderUin;
       if(!isId(sender)&&isUid(row.senderUid)){const resolved=await session.getUixConvertService().getUin([row.senderUid]);requireConnection();sender=resolved?.uinInfo instanceof Map?resolved.uinInfo.get(row.senderUid):null;}
-      if(!isId(sender))continue;const content=normalizedElements(row.elements);
-      const { nickname, remark, groupCard, groupName, replyMessageId } = messageDetails(row);
-      out.push({messageId:row.msgId,senderId:sender,time:trimText(row.msgTime,20),nickname,remark,groupCard,groupName,replyMessageId,...content});
+      if (!isId(sender)) continue;
+      const elements = Array.isArray(row.elements) ? row.elements : [];
+      if (partOffset && partOffset >= elements.length) continue;
+      const end = partOffset + 8;
+      const content = normalizedElements(elements.slice(partOffset, end), partOffset);
+      if (elements.length > end) content.nextPartOffset = end;
+      const details = messageDetails(row);
+      await enrichIdentity(details, row.senderUid);
+      requireConnection();
+      const {nickname, remark, groupCard, groupName, replyMessageId, quotedSequence, quotedSenderId} = details;
+      out.push({messageId:row.msgId,messageSequence:messageNumber(row.msgSeq),senderId:sender,time:trimText(row.msgTime,20),
+        nickname,remark,groupCard,groupName,replyMessageId,quotedSequence,quotedSenderId,...content});
     }
     return out;
+  }
+  async function assertGroupSenderAllowed(record, peer, scope, requireConnection) {
+    if (!scope || peer.chatType !== 2) return;
+    if (record.senderUid === self.uid && (!isId(record.senderUin) || record.senderUin === self.uin)) return;
+    if (!isUid(record.senderUid)) throw issue('FORBIDDEN');
+    const resolved = await session.getUixConvertService().getUin([record.senderUid]);
+    requireConnection();
+    const sender = resolved?.uinInfo?.get(record.senderUid);
+    if (!isId(sender) || (isId(record.senderUin) && record.senderUin !== sender) || !scope.has(sender)) throw issue('FORBIDDEN');
+  }
+  async function forwardRecords(peer, ids, scope, requireConnection) {
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || new Set(ids).size !== ids.length ||
+        ids.some(id => !messageNumber(id))) throw issue('INPUT');
+    const service = session.getMsgService();
+    const result = sdkResult(await service.getMsgsByMsgId(peerArgument(peer), ids));
+    requireConnection();
+    if (!Array.isArray(result.msgList)) throw issue('PROVIDER_REJECTED');
+    const records = [];
+    for (const id of ids) {
+      const matches = result.msgList.filter(row => row?.msgId === id && row.peerUid === peer.peerUid && row.chatType === peer.chatType);
+      if (matches.length !== 1) throw issue('PEER_UNVERIFIED');
+      const row = matches[0];
+      if (peer.chatType === 1 && row.senderUid !== self.uid && row.senderUid !== peer.peerUid) throw issue('PEER_UNVERIFIED');
+      await assertGroupSenderAllowed(row, peer, scope, requireConnection);
+      records.push(row);
+    }
+    return records;
+  }
+  async function readForwarded(peer, p, scope, requireConnection) {
+    if (!messageNumber(p.messageId) || typeof p.forwardElementId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,160}$/.test(p.forwardElementId)) throw issue('INPUT');
+    const [envelope] = await forwardRecords(peer, [p.messageId], scope, requireConnection);
+    const bundles = (envelope.elements ?? []).filter(item => {
+      if (item?.elementType === 16) return true;
+      if (item?.elementType !== 10 || typeof item.arkElement?.bytesData !== 'string' || item.arkElement.bytesData.length > 65536) return false;
+      try { return JSON.parse(item.arkElement.bytesData)?.app === 'com.tencent.multimsg'; }
+      catch { return false; }
+    });
+    // QQNT addresses the bundle by its enclosing message, not by individual element.
+    if (bundles.length !== 1 || bundles[0].elementId !== p.forwardElementId) throw issue('PEER_UNVERIFIED');
+    const service = session.getMsgService();
+    if (typeof service.getMultiMsg !== 'function') throw issue('PROVIDER_REJECTED');
+    const result = sdkResult(await service.getMultiMsg(peerArgument(peer), p.messageId, p.messageId));
+    requireConnection();
+    if (!Array.isArray(result.msgList)) throw issue('PROVIDER_REJECTED');
+    const start = p.forwardOffset ?? 0, limit = pageLimit(p.limit,50);
+    if (!Number.isSafeInteger(start) || start < 0 || start > 10000) throw issue('INPUT');
+    let budget = 24000;
+    const items = [];
+    for (const row of result.msgList.slice(start, start + limit)) {
+      const text = normalizedElements(row?.elements).text.slice(0,Math.min(3000,budget));
+      items.push({name:trimText(row?.sendMemberName || row?.sendNickName || row?.sendRemarkName,160),text});
+      budget -= text.length;
+      if (!budget) break;
+    }
+    const messages = await normalizedHistory([envelope],peer,requireConnection);
+    if (messages.length !== 1) throw issue('PEER_UNVERIFIED');
+    const next = start + items.length;
+    messages[0].forwarded = {elementId:p.forwardElementId, items,
+      ...(next < result.msgList.length && next <= 10000 ? {nextOffset:next} : {})};
+    return messages;
   }
   async function friendRequests(requireConnection){
     ensureBuddyListener();const rows=await nativeWait(buddyWaiters,()=>session.getBuddyService().getBuddyReq());requireConnection();
@@ -584,6 +717,32 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       if(p.mime.startsWith('image/')&&!image){fs.rmSync(stagedFile,{force:true});throw issue('INPUT');}
       const elements=image?[{elementType:2,elementId:'',picElement:{md5HexStr:require('node:crypto').createHash('md5').update(bytes).digest('hex'),fileSize:String(bytes.length),picWidth:image.width,picHeight:image.height,fileName:p.name,sourcePath:stagedFile,original:true,picType:image.picType??1000,picSubType:0,fileUuid:'',fileSubId:'',thumbFileSize:0,summary:''}}]:[{elementType:3,elementId:'',fileElement:{fileName:p.name,folderId:'',filePath:stagedFile,fileSize:String(bytes.length)}}];
       return { elements, stagedFile };
+  }
+  function cleanupStaged(file) {
+    if (!file) return;
+    try { fs.rmSync(file,{force:true}); }
+    finally { fs.rmSync(file+'.jpg',{force:true}); }
+  }
+  function prepareVideo(part) {
+    if (part.mime !== 'video/mp4' || !Number.isSafeInteger(part.duration) || part.duration < 1 || part.duration > 86400 ||
+        !Number.isSafeInteger(part.width) || !Number.isSafeInteger(part.height) ||
+        Math.min(part.width,part.height) < 1 || Math.max(part.width,part.height) > 8192 ||
+        typeof part.thumbBase64 !== 'string' || part.thumbBase64.length > 768*1024) throw issue('INPUT');
+    const thumb = Buffer.from(part.thumbBase64,'base64'), size = imageInfo(thumb);
+    if (thumb.toString('base64') !== part.thumbBase64 || size?.mime !== 'image/jpeg' || Math.max(size.width,size.height) > 640 ||
+        typeof part.dataBase64 !== 'string' || Buffer.from(part.dataBase64.slice(0,24),'base64').toString('ascii',4,8) !== 'ftyp') throw issue('INPUT');
+    const {stagedFile, elements} = prepareMedia(part);
+    const fileSize = elements[0].fileElement?.fileSize;
+    const coverPath = stagedFile+'.jpg';
+    try {
+      if (!fileSize) throw issue('INPUT');
+      fs.writeFileSync(coverPath,thumb,{flag:'wx',mode:0o600});
+      const digest = bytes => require('node:crypto').createHash('md5').update(bytes).digest('hex');
+      const videoElement = {fileName:part.name,filePath:stagedFile,fileSize,fileTime:part.duration,
+        fileFormat:2,fileWidth:part.width,fileHeight:part.height,videoMd5:digest(Buffer.from(part.dataBase64,'base64')),
+        thumbPath:new Map([[0,coverPath]]),thumbMd5:digest(thumb),thumbSize:thumb.length,thumbWidth:size.width,thumbHeight:size.height};
+      return {stagedFile,elements:[{elementType:5,elementId:'',videoElement}]};
+    } catch (cause) { cleanupStaged(stagedFile); throw cause; }
   }
   function prepareVoice(part) {
     const bytes = typeof part.dataBase64 === 'string' && part.dataBase64.length <= 4 * 1024 * 1024
@@ -694,17 +853,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     return prepared;
   }
   async function collectFavorite(p, peer, scope, admission, requireConnection) {
-    const validateSender = async record => {
-      if (!scope || peer.chatType !== 2 || record.senderUid === self.uid) return;
-      let sender=record.senderUin;
-      if (!isId(sender) && isUid(record.senderUid)) {
-        const resolved=await session.getUixConvertService().getUin([record.senderUid]);
-        requireConnection();
-        sender=resolved?.uinInfo instanceof Map ? resolved.uinInfo.get(record.senderUid) : null;
-      }
-      if (!scope.has(sender)) throw issue('FORBIDDEN');
-    };
-    const {element,bytes}=await readIncomingMedia(p,peer,requireConnection,maxStickerBytes,['image'],false,validateSender);
+    const {element,bytes}=await readIncomingMedia(p,peer,requireConnection,maxStickerBytes,['image'],false,scope);
     requireConnection();
     const info=imageInfo(bytes);
     if (!info) throw issue('INPUT');
@@ -741,12 +890,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       throw issue('OUTCOME_UNKNOWN');
     } finally { fs.rmSync(stagedFile,{force:true}); }
   }
-  async function prepareMessage(p, peer, requireConnection) {
+  async function prepareMessage(p, peer, scope, requireConnection) {
     if (!Array.isArray(p.parts) || !p.parts.length || p.parts.length > 16) throw issue('INPUT');
     if (p.parts.some(part => part?.type === 'sticker')) {
       if (p.parts.length !== 1) throw issue('INPUT');
       return prepareFavorite(p.parts[0].stickerId, requireConnection);
     }
+    if (p.parts[0]?.type === 'video' && p.parts.length === 1) return prepareVideo(p.parts[0]);
     if (p.parts.some(part => ['attachment','voice'].includes(part?.type))) {
       if (p.parts.length !== 1) throw issue('INPUT');
       return p.parts[0].type === 'voice' ? prepareVoice(p.parts[0]) : prepareMedia(p.parts[0]);
@@ -762,6 +912,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       } else if (part?.type === 'face' && Number.isInteger(part.faceId) && part.faceId >= 0 && part.faceId <= 2047) {
         elements.push({ elementType: 6, elementId: '', faceElement: { faceIndex: part.faceId, faceType: 1 } });
       } else if (part?.type === 'mention' && peer.chatType === 2 && isId(part.qqId)) {
+        if (scope && !scope.has(part.qqId)) throw issue('FORBIDDEN');
         members ??= await membersNow(peer.peerUid, requireConnection);
         const member = [...members.values()].find(row => row.uin === part.qqId && isUid(row.uid));
         if (!member) throw issue('PEER_UNVERIFIED');
@@ -773,9 +924,12 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         requireConnection();
         const message = result.msgList?.find(row => row?.chatType === peer.chatType && row.peerUid === peer.peerUid && row.msgId === part.messageId);
         if (!message) throw issue('PEER_UNVERIFIED');
+        await assertGroupSenderAllowed(message, peer, scope, requireConnection);
         elements.push({ elementType: 7, elementId: '', replyElement: {
           replayMsgId: message.msgId, replayMsgSeq: String(message.msgSeq ?? message.msgId),
-          replayMsgTime: String(message.msgTime ?? '0'),
+          replyMsgTime: String(message.msgTime ?? '0'),
+          ...(isId(message.senderUin) && {senderUid:message.senderUin}),
+          ...(isUid(message.senderUid) && {senderUidStr:message.senderUid}),
         } });
       } else throw issue('INPUT');
     }
@@ -916,21 +1070,22 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     } finally { fs.closeSync(handle); }
   }
 
-  async function readIncomingMedia(p, peer, requireConnection, maxBytes, allowedKinds, allowPreview=false, validateRecord) {
+  async function readIncomingMedia(p, peer, requireConnection, maxBytes, allowedKinds, allowPreview=false, scope=null) {
     const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
     if (!safeId(p.messageId) || !safeId(p.elementId)) throw issue('INPUT');
     const service=session.getMsgService();
     const lookup=sdkResult(await service.getMsgsByMsgId(peerArgument(peer),[p.messageId]));
     requireConnection();
     const record=lookup.msgList?.find(row=>row.chatType===peer.chatType&&row.peerUid===peer.peerUid&&row.msgId===p.messageId);
-    if (record && validateRecord) { await validateRecord(record); requireConnection(); }
+    if (record) await assertGroupSenderAllowed(record, peer, scope, requireConnection);
     const element=record?.elements?.find(item=>item.elementId===p.elementId);
     const metadata=element && normalizedElements([element]).attachments[0];
     if (!metadata) throw issue('PEER_UNVERIFIED');
     if (metadata.size>maxBytes || allowedKinds && !allowedKinds.includes(metadata.kind)) throw issue('INPUT');
 
     const wrap = bytes => {
-      const mime = element.elementType === 4 ? 'audio/silk' : imageInfo(bytes)?.mime;
+      const mime = element.elementType === 4 ? 'audio/silk' :
+        element.elementType === 5 && bytes.length >= 12 && bytes.toString('ascii',4,8) === 'ftyp' ? 'video/mp4' : imageInfo(bytes)?.mime;
       if (metadata.kind === 'image' && !mime) throw issue('PROVIDER_REJECTED');
       return {record,element,metadata,bytes,mime:mime || 'application/octet-stream'};
     };
@@ -1067,15 +1222,29 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       else reply(echo,{errorCode:'PROVIDER_REJECTED'},true);
       return;
     }
+    if (action === 'history.list' && p.forwardElementId !== undefined) {
+      reply(echo, {messages:await readForwarded(peer,p,scope,requireConnection)});
+      return;
+    }
     if(action==='history.list'){
       const limit=pageLimit(p.limit,50);if(p.beforeMessageId!==undefined&&(typeof p.beforeMessageId!=='string'||p.beforeMessageId.length>200))throw issue('INPUT');
       const service = session.getMsgService();
+      if (p.partOffset !== undefined && (!Number.isSafeInteger(p.partOffset) || p.partOffset < 0 ||
+          p.partOffset > 2147483647 || (p.messageId === undefined && p.messageSequence === undefined))) throw issue('INPUT');
+      if (p.messageSequence !== undefined) {
+        if (!messageNumber(p.messageSequence) || p.messageId !== undefined || p.beforeMessageId !== undefined) throw issue('INPUT');
+        const result = sdkResult(await service.getMsgsBySeqList(peerArgument(peer), [p.messageSequence]));
+        requireConnection();
+        const rows = (result.msgList ?? []).filter(row => row?.msgSeq === p.messageSequence);
+        reply(echo, {messages: await normalizedHistory(rows, peer, requireConnection, p.partOffset)});
+        return;
+      }
       if (p.messageId !== undefined) {
         if (typeof p.messageId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(p.messageId) || p.beforeMessageId !== undefined) throw issue('INPUT');
         const result = sdkResult(await service.getMsgsByMsgId(peerArgument(peer), [p.messageId]));
         requireConnection();
         const rows = (result.msgList ?? []).filter(row => row?.msgId === p.messageId);
-        reply(echo, { messages: await normalizedHistory(rows, peer, requireConnection) });
+        reply(echo, { messages: await normalizedHistory(rows, peer, requireConnection, p.partOffset) });
         return;
       }
       const result = sdkResult(await service.getMsgsIncludeSelf(peerArgument(peer), p.beforeMessageId ?? '0', limit, true));
@@ -1089,9 +1258,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       if(peer.chatType!==2)throw issue('INPUT');const members=await membersNow(peer.peerUid,requireConnection);
       if (action === 'groups.members') {
         if (p.memberId !== undefined && (!isId(p.memberId) || p.cursor !== undefined)) throw issue('INPUT');
-        const matches = [...members.values()].filter(row => isId(row?.uin) && (!p.memberId || row.uin === p.memberId));
-        const items = matches.map(row => ({peerId:row.uin,name:trimText(row.nick),card:trimText(row.cardName),role:row.role}));
-        reply(echo, pageResult('members', items, p, 200));
+        const matches = [...members.values()].filter(row => isId(row?.uin) && (!p.memberId || row.uin === p.memberId) && (!scope || scope.has(row.uin)));
+        const page = pageResult('members', matches, p, 200);
+        const friends = page.members.map(row => row.uid).filter(uid => isUid(uid) && isFriend(uid));
+        const buddy = session.getBuddyService();
+        const remarks = friends.length && typeof buddy.getBuddyRemark === 'function' ? await buddy.getBuddyRemark(friends) : null;
+        requireConnection();
+        page.members = page.members.map(row => ({
+          peerId:row.uin, name:trimText(row.nick), card:trimText(row.cardName), role:row.role,
+          ...(remarks instanceof Map && remarks.has(row.uid) ? {remark:trimText(remarks.get(row.uid),160)} : {}),
+        }));
+        reply(echo, page);
         return;
       }
       const selfRole=members.get(self.uid)?.role;if(![3,4].includes(selfRole))throw issue('FORBIDDEN');const svc=session.getGroupService();let result;
@@ -1107,27 +1284,36 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       requireConnection();sdkResult(result);reply(echo,{operationStatus:'provider_accepted'});return;
     }
     if(action==='media.fetch'||action==='media.incoming'){
-      const media=await readIncomingMedia(p,peer,requireConnection,(action==='media.incoming'?10:8)*1024*1024,undefined,action==='media.incoming');
-      reply(echo,{name:media.metadata.name,mime:media.mime,dataBase64:media.bytes.toString('base64')});
+      const media=await readIncomingMedia(p,peer,requireConnection,(action==='media.incoming'?10:8)*1024*1024,undefined,action==='media.incoming',scope);
+      reply(echo,{name:media.metadata.name,kind:media.metadata.kind,mime:media.mime,dataBase64:media.bytes.toString('base64')});
       return;
     }
     if(!['private.send','group.send','media.send','message.send'].includes(action))throw issue('INPUT');
     if(seen.has('send:'+echo))return;
     if(action==='private.send'&&peer.chatType!==1||action==='group.send'&&peer.chatType!==2)throw issue('INPUT');
     let prepared;
-    if (action === 'media.send') prepared = prepareMedia(p);
-    else if (action === 'message.send') prepared = await prepareMessage(p, peer, requireConnection);
+    if (action === 'message.send' && p.parts?.[0]?.type === 'forward') {
+      if (p.parts.length !== 1 || typeof session.getMsgService().multiForwardMsgWithComment !== 'function') throw issue('PROVIDER_REJECTED');
+      const rows = await forwardRecords(peer,p.parts[0].messageIds,scope,requireConnection);
+      prepared = {forwardRows:rows.map(row => ({msgId:row.msgId,
+        senderShowName:trimText(row.sendMemberName || row.sendNickName || row.sendRemarkName || row.senderUin,160)}))};
+    }
+    else if (action === 'media.send') prepared = prepareMedia(p);
+    else if (action === 'message.send') prepared = await prepareMessage(p, peer, scope, requireConnection);
     else {
       if (typeof p.text !== 'string' || !p.text.trim() || p.text.length > 32000) throw issue('INPUT');
       prepared = { elements: [textElement(p.text)] };
     }
     const { elements, stagedFile } = prepared;
-    const messages=session.getMsgService();let unique;try{unique=String(await messages.generateMsgUniqueId(peer.chatType,session.getMSFService().getServerTime()));requireConnection();}catch(cause){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw cause;}
-    if(!unique||outgoing.has(unique)||outgoing.size>=512){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw issue('NATIVE_CORRELATION_FAILED');}
-    try{await commitOperation(admission,requireConnection);}catch(cause){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw cause;}
-    if(outgoing.has(unique)){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw issue('NATIVE_CORRELATION_FAILED');}
+    const messages=session.getMsgService();let unique;try{unique=String(await messages.generateMsgUniqueId(peer.chatType,session.getMSFService().getServerTime()));requireConnection();}catch(cause){cleanupStaged(stagedFile);throw cause;}
+    if(!unique||outgoing.has(unique)||outgoing.size>=512){cleanupStaged(stagedFile);throw issue('NATIVE_CORRELATION_FAILED');}
+    try{await commitOperation(admission,requireConnection);}catch(cause){cleanupStaged(stagedFile);throw cause;}
+    if(outgoing.has(unique)){cleanupStaged(stagedFile);throw issue('NATIVE_CORRELATION_FAILED');}
     seen.add('send:'+echo);outgoing.set(unique,{echo,peerUid:peer.peerUid,chatType:peer.chatType,stagedFile,done:false});
-    try{const result=await messages.sendMsg('0',{...peerArgument(peer),guildId:unique},elements,new Map());if(Number.isInteger(result?.result)&&result.result!==0){const pending=outgoing.get(unique);if(pending&&!pending.done){pending.done=true;outgoing.delete(unique);if(stagedFile)fs.rmSync(stagedFile,{force:true});reply(echo,{},true);}}}catch{/* Submission ambiguity keeps original correlation and file until stop/receipt. */}
+    try{const destination={...peerArgument(peer),guildId:unique};
+      const result=prepared.forwardRows
+        ? await messages.multiForwardMsgWithComment(prepared.forwardRows,peerArgument(peer),destination,[],new Map())
+        : await messages.sendMsg('0',destination,elements,new Map());if(Number.isInteger(result?.result)&&result.result!==0){const pending=outgoing.get(unique);if(pending&&!pending.done){pending.done=true;outgoing.delete(unique);cleanupStaged(stagedFile);reply(echo,{},true);}}}catch{/* Submission ambiguity keeps original correlation and file until stop/receipt. */}
   }
 
   async function onebot(params) {

@@ -13,11 +13,11 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  const accepted={
   get_login_info:[],'names.lookup':['peerIds'],send_private_msg:['user_id','message'],
   'stickers.preview':['stickerId','peerId'],'stickers.list':['limit','cursor','peerId'],'stickers.collect':['peerId','messageId','elementId','scopePeerIds'],
-  'contacts.list':['limit','cursor','scopePeerIds'],'contacts.get':['peerId'],'contacts.remark':['peerId','remark'],'history.list':['peerId','limit','beforeMessageId','messageId'],
+  'contacts.list':['limit','cursor','scopePeerIds'],'contacts.get':['peerId'],'contacts.remark':['peerId','remark'],'history.list':['peerId','forwardElementId','forwardOffset','scopePeerIds','limit','beforeMessageId','messageId','messageSequence','partOffset'],
   'private.send':['peerId','text'],'group.send':['peerId','text'],
-  'media.send':['peerId','name','mime','dataBase64'],'message.send':['peerId','parts'],'media.fetch':['peerId','messageId','elementId'],'media.incoming':['peerId','messageId','elementId'],
+  'media.send':['peerId','name','mime','dataBase64'],'message.send':['peerId','parts','scopePeerIds'],'media.fetch':['peerId','messageId','elementId','scopePeerIds'],'media.incoming':['peerId','messageId','elementId','scopePeerIds'],
   'friends.listRequests':['limit','cursor','scopePeerIds'],'friends.respond':['peerId','requestId','approve','reason'],
-  'groups.list':['limit','cursor','scopePeerIds'],'groups.members':['peerId','limit','cursor','memberId'],
+  'groups.list':['limit','cursor','scopePeerIds'],'groups.members':['peerId','limit','cursor','memberId','scopePeerIds'],
   'groups.manage':['peerId','operation','name','memberId','durationSeconds','enabled'],
  }[operation];
  if(!accepted||Object.keys(input).some(key=>!accepted.includes(key)))return bad();
@@ -34,7 +34,11 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  if(operation==='contacts.remark'&&(typeof p.remark!=='string'||p.remark.length>80||p.remark.includes('\0')))return bad();
  if(operation==='send_private_msg'&&(!id(p.user_id)||!str(p.message,32000)||!p.message.trim()))return bad();
  if(['private.send','group.send'].includes(operation)&&(!str(p.text,32000)||!p.text.trim()))return bad();
+ if(p.partOffset!==undefined&&(!Number.isSafeInteger(p.partOffset)||p.partOffset<0||p.partOffset>2147483647||(p.messageId===undefined&&p.messageSequence===undefined)))return bad();
+ if(operation==='history.list'&&p.messageSequence!==undefined&&(typeof p.messageSequence!=='string'||!/^[1-9][0-9]{0,24}$/.test(p.messageSequence)||p.messageId!==undefined||p.beforeMessageId!==undefined))return bad();
  if(operation==='history.list'&&p.messageId!==undefined&&(!str(p.messageId,160)||p.beforeMessageId!==undefined))return bad();
+ if(operation==='history.list'&&p.forwardElementId!==undefined&&(!/^\d{1,20}$/.test(p.messageId??'')||!str(p.forwardElementId,160)||p.messageSequence!==undefined||p.beforeMessageId!==undefined))return bad();
+ if(operation==='history.list'&&p.forwardOffset!==undefined&&(!p.forwardElementId||!Number.isSafeInteger(p.forwardOffset)||p.forwardOffset<0||p.forwardOffset>10000))return bad();
  if(operation==='groups.members'&&p.memberId!==undefined&&(!id(p.memberId)||p.cursor!==undefined))return bad();
  if(p.beforeMessageId!==undefined&&!str(p.beforeMessageId,200))return bad();
  if(operation==='message.send'){
@@ -43,6 +47,8 @@ export function qqOperationParams(operation,input,{packed=false}={}){
    if(!part||typeof part!=='object'||Array.isArray(part))return bad();
    if(part.type==='text'&&Object.keys(part).length===2&&str(part.text,16000)&&part.text.trim())continue;
    if(part.type==='face'&&Object.keys(part).length===2&&Number.isInteger(part.faceId)&&part.faceId>=0&&part.faceId<=2047)continue;
+   if(part.type==='forward'&&p.parts.length===1&&Object.keys(part).length===2&&Array.isArray(part.messageIds)&&
+      part.messageIds.length>=1&&part.messageIds.length<=20&&part.messageIds.every(value=>typeof value==='string'&&/^\d{1,20}$/.test(value))&&new Set(part.messageIds).size===part.messageIds.length)continue;
    if(part.type==='sticker'&&p.parts.length===1&&Object.keys(part).length===2&&typeof part.stickerId==='string'&&/^[0-9a-f]{64}$/.test(part.stickerId))continue;
    if(part.type==='mention'&&Object.keys(part).length===2&&qqGroup(p.peerId)&&id(part.qqId))continue;
    if(part.type==='quote'&&Object.keys(part).length===2&&/^[A-Za-z0-9_-]{1,160}$/.test(part.messageId??'')&&p.parts[0]===part&&p.parts.length>1)continue;
@@ -50,6 +56,12 @@ export function qqOperationParams(operation,input,{packed=false}={}){
       /^[A-Za-z0-9+/]+={0,2}$/.test(part.dataBase64)&&
       (packed?Object.keys(part).length===3&&Number.isInteger(part.duration)&&part.duration>=1&&part.duration<=120:
         Object.keys(part).length===2))continue;
+   if(part.type==='video'&&p.parts.length===1&&Object.keys(part).length===8&&part.mime==='video/mp4'&&
+       Number.isSafeInteger(part.width)&&Number.isSafeInteger(part.height)&&Math.min(part.width,part.height)>0&&Math.max(part.width,part.height)<=8192&&
+       Number.isSafeInteger(part.duration)&&part.duration>=1&&part.duration<=86400&&str(part.thumbBase64,768*1024)){
+    qqOperationParams('media.send',{peerId:p.peerId,name:part.name,mime:part.mime,dataBase64:part.dataBase64});
+    continue;
+   }
    if(part.type==='attachment'&&p.parts.length===1&&Object.keys(part).length===4){
     qqOperationParams('media.send',{peerId:p.peerId,name:part.name,mime:part.mime,dataBase64:part.dataBase64});
     continue;
