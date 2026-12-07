@@ -1,0 +1,14 @@
+[
+  {
+    "name": "mod_settings_qq_group_replies",
+    "description": "Change the QQ Mod's proactive group replies setting. When enabled, momo may respond to relevant messages in already allowed groups. When disabled, group replies require a direct @mention.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["enabled"],
+      "additionalProperties": false
+    }
+  }
+]

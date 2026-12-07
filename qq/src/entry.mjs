@@ -1,6 +1,7 @@
 export { QQChannel, ChannelError } from './channels.mjs';
 export { QQRuntimeManager, QQRuntimeError } from './qq-runtime.mjs';
 export { createManagedQQRuntime } from './qq-invocation.mjs';
+export { prepareSettingsChange } from './settings-tools.mjs';
 
 import { localQQConfig } from './local-qq.mjs';
 import { createManagedQQRuntime } from './qq-invocation.mjs';

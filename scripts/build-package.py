@@ -10,11 +10,11 @@ import zipfile
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {'qq': '1.1.11', 'minecraft': '1.0.0'}
+VERSIONS = {'qq': '1.1.12', 'minecraft': '1.0.0'}
 QQ_FILES = [
     'src/entry.mjs', 'src/local-qq.mjs', 'src/channels.mjs', 'src/qq-invocation.mjs',
     'src/qq-operations.mjs', 'src/qq-resources.mjs', 'src/qq-runtime.mjs',
-    'src/qq-native-worker.cjs', 'src/qq-voice.mjs', 'resources.lock.json',
+    'src/qq-native-worker.cjs', 'src/qq-voice.mjs', 'src/settings-tools.mjs', 'resources.lock.json',
     'native/build/MomoQQRuntime', 'native/macos/Info.plist', 'native/macos/metadata.json',
     'native/macos/isolation.sb', 'licenses/SILK-LICENSE.txt', 'licenses/Skype-SILK.txt',
     'node_modules/silk-wasm/lib/index.cjs', 'node_modules/silk-wasm/lib/silk.wasm',
@@ -76,6 +76,10 @@ def build(kind, key, artifact=None):
                     kind='integration', version=VERSIONS[kind], momoApi='^1.0.0', platforms=['darwin-arm64'],
                     files={name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
                     entrypoints={'darwin-arm64':entrypoint}, capabilities=[kind])
+    settings = ROOT / kind / 'settings-tools.json'
+    if settings.is_file():
+        manifest['momoApi'] = '^1.1.0'
+        manifest['settingsTools'] = json.loads(settings.read_bytes())
     canonical = json.dumps(manifest, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     manifest['signature'] = base64.b64encode(key.sign(canonical)).decode()
     files['manifest.json'] = json.dumps(manifest, sort_keys=True, indent=2).encode()
