@@ -5,6 +5,27 @@ const publicCodes=new Set(['MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_REVOKE
 // Preserve known pre-dispatch rejection without exposing arbitrary transport diagnostics.
 export const minecraftErrorCode=error=>publicCodes.has(error?.code)?error.code:'MINECRAFT_UNKNOWN';
 export const minecraftErrorValidation=error=>error instanceof SkillInputError&&error.code==='MINECRAFT_INPUT'?error.validation:undefined;
+const MAX_CENTER_EDGE = 768;
+const PNG_PREFIX = 'data:image/png;base64,';
+const PNG_HEADER = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+
+function validCenterFrame({frame, frameRegion: region, pixelsCaptured}, maxEdge) {
+  if (pixelsCaptured !== true || !region || Object.keys(region).length !== 8 ||
+      typeof frame !== 'string' || !frame.startsWith(PNG_PREFIX) || frame.length > 5_400_000) return false;
+  const {sourceWidth, sourceHeight} = region;
+  if (![sourceWidth, sourceHeight].every(n => Number.isSafeInteger(n) && n > 0 && n <= 16384)) return false;
+  const width = Math.max(1, Math.floor(sourceWidth / 2)), height = Math.max(1, Math.floor(sourceHeight / 2));
+  const longest = Math.max(width, height), edge = Math.min(longest, maxEdge);
+  const scale = size => Math.max(1, Math.floor(size * edge / longest));
+  // Only decode the PNG signature and IHDR dimensions here. Python decodes the actual pixels.
+  const header = Buffer.from(frame.slice(PNG_PREFIX.length, PNG_PREFIX.length + 32), 'base64');
+  return region.x === Math.floor((sourceWidth - width) / 2) && region.y === Math.floor((sourceHeight - height) / 2)
+    && region.width === width && region.height === height
+    && region.encodedWidth === scale(width) && region.encodedHeight === scale(height)
+    && header.length === 24 && header.subarray(0, 16).equals(PNG_HEADER)
+    && header.readUInt32BE(16) === region.encodedWidth && header.readUInt32BE(20) === region.encodedHeight;
+}
+
 /** Bounded Fabric transport adapter. No inference, login, downloads, or code execution. */
 export function createMinecraftAdapter({ transport, authorize, now = Date.now } = {}) {
   let epoch = ++bridgeEpoch;
@@ -87,13 +108,21 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if(type==='follow'&&result?.task?.taskId)ownedTasks.add(result.task.taskId);
       if (type === 'capabilities') {
         if (result.taskProtocol !== 1 || !Array.isArray(result.skills) || result.skills.some(skill => typeof skill !== 'string')) throw new Error('Unsupported Minecraft task protocol');
-        capabilities = {world: permission.world, account: permission.account, skills: [...result.skills]};
+        capabilities = {world: permission.world, account: permission.account, skills: [...result.skills],
+          centerFrame: result.centerFrameProtocol === 1};
       }
       if (type === 'observe') {
         if (!Number.isFinite(result.observedAt) || now() - result.observedAt > 2000 || result.observedAt > now()) throw new Error('Stale Minecraft observation');
-        observation = { ...result, source: 'minecraft-fabric', untrusted: true };
+        if (args.centerMaxEdge !== undefined && !validCenterFrame(result, args.centerMaxEdge))
+          throw new Error('Invalid Minecraft center frame');
+        if (args.frame && args.centerMaxEdge === undefined && result.frameRegion !== undefined)
+          throw new Error('Unexpected Minecraft crop');
+        const {frame, ...facts} = result;
+        if (!args.frame) delete facts.frameRegion;
+        // A later aim can use visible block facts, never a cached screenshot.
+        observation = { ...facts, source: 'minecraft-fabric', untrusted: true };
         aimAvailable = true;
-        return observation;
+        return args.frame && frame !== undefined ? {...observation, frame} : observation;
       }
       if (type === 'play' || type === 'follow') aimAvailable = false;
       return result;
@@ -136,8 +165,15 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if (!validId(taskId)) return Promise.reject(problem('Invalid task identifier'));
       return execute('cancel', {taskId}, permission);
     },
-    observe(permission,frame=true) {
+    observe(permission,frame=true,centerMaxEdge) {
       if(typeof frame!=='boolean')return Promise.reject(problem('Invalid observation frame mode'));
+      if (centerMaxEdge !== undefined) {
+        if (!frame || !Number.isSafeInteger(centerMaxEdge) || centerMaxEdge < 1 || centerMaxEdge > MAX_CENTER_EDGE)
+          return Promise.reject(problem('Invalid center frame limit'));
+        if (!capabilities?.centerFrame || capabilities.world !== permission?.world || capabilities.account !== permission?.account)
+          return Promise.reject(problem('Unsupported center frame'));
+        return execute('observe', {frame, centerMaxEdge}, permission);
+      }
       return execute('observe',{frame},permission);
     },
     chat(text, permission) {

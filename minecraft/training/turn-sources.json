@@ -1,0 +1,103 @@
+{
+  "dataset": "https://github.com/openai/Video-Pre-Training#contractor-demonstrations",
+  "inputs": [
+    {
+      "file": "human.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/10.0/cheeky-cornflower-setter-02e496ce4abb-20220421-092639.jsonl",
+      "sha256": "50246dcc0e050c249d46896324b2d65634e84a8cb130840263cf1101c3413ace",
+      "ticks": 6000,
+      "turns": 140
+    },
+    {
+      "file": "build8b.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.0/cheeky-cornflower-setter-f153ac423f61-20220312-112554.jsonl",
+      "sha256": "788e7e26f343183b50255cdb645efc0e751941fd5e016b1ad2ae464c907158fb",
+      "ticks": 6000,
+      "turns": 142
+    },
+    {
+      "file": "build9.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.0/cheeky-cornflower-setter-0f083a9dd03d-20220401-221211.jsonl",
+      "sha256": "33db7c4aaaf795ff7cae3818f34d68ce7071e34636fc135fe8e0f25021cc934e",
+      "ticks": 6000,
+      "turns": 226
+    },
+    {
+      "file": "start2.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.0/squeaky-magnolia-ocelot-f153ac423f61-20220319-183524.jsonl",
+      "sha256": "2bd2b0d30808796a372079012b60b6fc4ff2de5f5390c7af681a96443a72d761",
+      "ticks": 6000,
+      "turns": 145
+    },
+    {
+      "file": "items2.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.1/squeaky-ultramarine-chihuahua-f55efec4be68-20220406-165359.jsonl",
+      "sha256": "631ad30ea15a0dfd53a9eec7c37d061a707f0701400c8c3a9ad809af0f526d53",
+      "ticks": 6000,
+      "turns": 218
+    },
+    {
+      "file": "progress2.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/10.0/shabby-pink-molly-54a2b6b85a2d-20220419-075201.jsonl",
+      "sha256": "5cbf7f8cf6cb39bc88b24aac8777d3c4ccabd063bfe22bb06179ff11abd16f81",
+      "ticks": 6000,
+      "turns": 101
+    },
+    {
+      "file": "added-fit-8-00.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.1/cheeky-cornflower-setter-0b9ef17eb04f-20220319-132934.jsonl",
+      "sha256": "0ceca3ad37049c5d89c6fc27f37cbcb8154013686215a72b30e04d981ddb8438",
+      "ticks": 6000,
+      "turns": 147
+    },
+    {
+      "file": "added-fit-8-01.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.0/shabby-pink-molly-f153ac423f61-20220315-090430.jsonl",
+      "sha256": "40b4db6d77dd881a2f8e1dfc63cb3d4ee6d7dfe23a2ae104cd4d37f2f15271bd",
+      "ticks": 6000,
+      "turns": 125
+    },
+    {
+      "file": "added-fit-8-02.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.0/squeaky-magnolia-ocelot-f153ac423f61-20220319-221721.jsonl",
+      "sha256": "147e952fce955b1df20fe16e040d97b57065ac43f5824b07eeea562346a625d6",
+      "ticks": 6000,
+      "turns": 172
+    },
+    {
+      "file": "added-fit-8-03.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/8.1/squeaky-ultramarine-chihuahua-775366a676e3-20220319-213732.jsonl",
+      "sha256": "c5d9f10c2e0855fd9537f0b6e577c49610eff8508f59c9629caf7080e146573e",
+      "ticks": 6000,
+      "turns": 112
+    },
+    {
+      "file": "added-fit-9-00.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.1/cheeky-cornflower-setter-698af2122578-20220409-111816.jsonl",
+      "sha256": "30b92bb2549d56e9b20ca123bd17ea35816cd57106d774a2a31a1246d414334c",
+      "ticks": 5318,
+      "turns": 147
+    },
+    {
+      "file": "added-fit-9-01.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.1/shabby-pink-molly-f153ac423f61-20220406-134211.jsonl",
+      "sha256": "cf9a1e31a1ca24ebe2f83a7368091932a5a491b4b04bd490addaede5739f0d17",
+      "ticks": 5898,
+      "turns": 167
+    },
+    {
+      "file": "added-fit-9-02.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.0/squeaky-magnolia-ocelot-60a9c6cb3a06-20220406-200026.jsonl",
+      "sha256": "ff83aa4dd0beca8764453fe2fbe6494826c952dbe270be81c49cfb9e1d3a2bd6",
+      "ticks": 6000,
+      "turns": 139
+    },
+    {
+      "file": "added-fit-9-03.jsonl",
+      "source": "https://openaipublic.blob.core.windows.net/minecraft-rl/data/9.1/squeaky-ultramarine-chihuahua-852ba9171723-20220409-185640.jsonl",
+      "sha256": "752318dacff16fd76ef05b4e8349a5f2de22ef88c27309ae630da844736f7c27",
+      "ticks": 6000,
+      "turns": 183
+    }
+  ]
+}

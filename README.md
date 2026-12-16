@@ -1,6 +1,6 @@
 # momo official Mods
 
-[momo](https://github.com/Momoyeyu/momo-web) loads these integrations after a local user installs and enables them. The first preview targets Apple Silicon Macs, momo Mod API 1 and Node 22. Each signed package installs independently.
+[momo](https://github.com/Momoyeyu/momo) loads these integrations after a local user installs and enables them. The first preview targets Apple Silicon Macs, momo Mod API 1 and Node 22. Each signed package installs independently.
 
 ## Install
 
@@ -8,6 +8,8 @@ Open **Settings → Mods**, select QQ or Minecraft and enable it. For manual ins
 
 - **QQ** requires Tencent QQ for Mac **6.9.95 build 48517** at `/Applications/QQ.app`. On enable, momo privately copies the native resource files identified by the signed SHA-256 inventory. Allow about 850 MiB of free space. Mismatched or missing resources leave login unavailable. After correcting the installed QQ version, disable and enable the Mod again. Use momo's QQ login control to request a QR code. The integration starts with a fresh private session.
 - **Minecraft** requires an existing Java 1.21.1 Fabric instance, Java 21, Fabric Loader 0.16.14 and Fabric API 0.116.4+1.21.1. Place [Baritone API Fabric 1.11.3](https://github.com/cabaletta/baritone/releases/tag/v1.11.3) into that instance's mods directory. Its file is `baritone-api-fabric-1.11.3.jar` and its SHA-256 is `f9a9b17a41d7d7ad22c759058b14fd01e3319663282e66f99e18153237fa6767`. From a checkout you can run `python3 scripts/prepare-minecraft-runtime.py --destination "/absolute/path/to/instance/mods"` to fetch and verify the dependency. Install the companion into the same instance from momo, restart the game and select the running world in momo.
+
+[Minecraft controls and local inference](minecraft/minecraft-fabric/README.md) explains what momo can see, how to interrupt a task and how to test the Fabric component.
 
 Stopping or uninstalling a momo Mod leaves its private history in the profile. Fabric mods use the selected game's mods directory. Remove them there when you want to change the game installation.
 
@@ -29,7 +31,7 @@ Set `MACOS_SDK` to a macOS SDK supported by the installed clang and linker. The 
 python3 scripts/prepare-minecraft-runtime.py
 python3 scripts/build-minecraft-component.py --gradle "$GRADLE_8_10_2" --cache "$GRADLE_CACHE"
 python3 scripts/build-package.py minecraft --key "$SIGNING_KEY" \
-  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.1.0.jar
+  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.2.0.jar
 ```
 
 The builder checks Fabric identity, build provenance, dependency digests and notices, then writes the release JAR with an external Baritone dependency. The modpack excludes the upstream binary and its nested nether-pathfinder component. License and source references remain in the companion JAR. Minecraft game and account files stay in the player's instance.

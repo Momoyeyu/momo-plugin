@@ -58,8 +58,20 @@ public final class GameObservation {
   var p=c.player;var handler=p.currentScreenHandler;
   result.addProperty("screenHandler",screenId(handler));result.addProperty("screenRevision",handler.getRevision());
   result.addProperty("perspective",c.options.getPerspective().name());result.addProperty("experience",p.experienceLevel);result.addProperty("onFire",p.isOnFire());result.addProperty("inWater",p.isTouchingWater());result.addProperty("air",p.getAir());result.addProperty("riding",p.hasVehicle());result.addProperty("sleeping",p.isSleeping());
+  if (c.getCameraEntity()==p && c.options.getPerspective().isFirstPerson()) {
+   // Navigation owns the physical heading. A capture can be halfway through
+   // a turn, so the model needs to know which direction the image represents.
+   var camera=c.gameRenderer.getCamera();
+   if (camera.getFocusedEntity()==p && (Math.abs(ViewMotion.wrap(camera.getYaw()-p.getYaw()))>.25
+         || Math.abs(camera.getPitch()-p.getPitch())>.25)) {
+    var view=new JsonObject();
+    view.addProperty("yaw",Math.round(camera.getYaw()*100)/100.);
+    view.addProperty("pitch",Math.round(camera.getPitch()*100)/100.);
+    result.add("camera",view);
+   }
+  }
   var entities=new JsonArray();
-  for(var e:c.world.getOtherEntities(p,p.getBoundingBox().expand(32),e->p.canSee(e)&&e.squaredDistanceTo(p)<=1024).stream().sorted(java.util.Comparator.comparingDouble(e->e.squaredDistanceTo(p))).limit(24).toList()){
+  for(var e:c.world.getOtherEntities(p,p.getBoundingBox().expand(32),e->!e.isInvisibleTo(p)&&e.squaredDistanceTo(p)<=1024&&p.canSee(e)).stream().sorted(java.util.Comparator.comparingDouble(e->e.squaredDistanceTo(p))).limit(24).toList()){
    var row=new JsonObject();row.addProperty("entityId",e.getId());row.addProperty("type",Registries.ENTITY_TYPE.getId(e.getType()).toString());row.addProperty("name",e.getName().getString());row.addProperty("x",e.getX());row.addProperty("y",e.getY());row.addProperty("z",e.getZ());
    if(e instanceof net.minecraft.entity.LivingEntity living)row.addProperty("health",living.getHealth());if(e instanceof net.minecraft.entity.ItemEntity drop)row.add("stack",stack(drop.getStack()));entities.add(row);
   }

@@ -70,6 +70,37 @@
       ]
     }
   },
+  "lookAt": {
+    "description": "Turn towards a currently visible block (x, y, z) or a visible entity (entityId). Do not move, use or mine. Reports alignment only after two consecutive view checks.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "integer", "minimum": -30000000, "maximum": 30000000},
+        "y": {"type": "integer", "minimum": -64, "maximum": 319},
+        "z": {"type": "integer", "minimum": -30000000, "maximum": 30000000},
+        "entityId": {"type": "integer", "minimum": 1, "maximum": 2147483647}
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "x": {"type": "integer", "minimum": -30000000, "maximum": 30000000},
+            "y": {"type": "integer", "minimum": -64, "maximum": 319},
+            "z": {"type": "integer", "minimum": -30000000, "maximum": 30000000}
+          },
+          "required": ["x", "y", "z"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"entityId": {"type": "integer", "minimum": 1, "maximum": 2147483647}},
+          "required": ["entityId"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
   "follow": {
     "description": "Continuously follow a visible living entity for ticks game ticks (default 1200, one minute). Keep within three blocks when possible; keep watching and pursuing if it moves again. Reports actual distance at the end, never claims arrival if still distant. interactEntity approaches its target automatically. Menus, manual takeover and stop still interrupt control.",
     "parameters": {
@@ -503,7 +534,7 @@
     }
   },
   "plan": {
-    "description": "Run up to 24 bounded steps locally. Optional origin{x,y,z} makes every build/mine/place/interactBlock/navigate position a local offset from ONE fixed world anchor; omitted navigate Y stays surface-based. Without origin positions stay absolute. mode=preview validates and sketches intended build parts ONLY, never checks world state or executes steps; default execute uses normal skills and receipts. Review alignment before construction. Optional when checks inventory only during execution; retries max2; onFailure stop by default. No scripts or nested plans.",
+    "description": "Run up to 24 bounded steps locally. Optional origin{x,y,z} makes every build/mine/place/interactBlock/lookAt/navigate position a local offset from ONE fixed world anchor; omitted navigate Y stays surface-based. Without origin positions stay absolute. mode=preview validates and sketches intended build parts ONLY, never checks world state or executes steps; default execute uses normal skills and receipts. Review alignment before construction. Optional when checks inventory only during execution; retries max2; onFailure stop by default. No scripts or nested plans.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -529,6 +560,7 @@
                 "minLength": 1,
                 "enum": [
                   "navigate",
+                  "lookAt",
                   "follow",
                   "mine",
                   "place",
