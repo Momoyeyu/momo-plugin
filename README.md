@@ -31,7 +31,7 @@ Set `MACOS_SDK` to a macOS SDK supported by the installed clang and linker. The 
 python3 scripts/prepare-minecraft-runtime.py
 python3 scripts/build-minecraft-component.py --gradle "$GRADLE_8_10_2" --cache "$GRADLE_CACHE"
 python3 scripts/build-package.py minecraft --key "$SIGNING_KEY" \
-  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.2.0.jar
+  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.2.1.jar
 ```
 
 The builder checks Fabric identity, build provenance, dependency digests and notices, then writes the release JAR with an external Baritone dependency. The modpack excludes the upstream binary and its nested nether-pathfinder component. License and source references remain in the companion JAR. Minecraft game and account files stay in the player's instance.

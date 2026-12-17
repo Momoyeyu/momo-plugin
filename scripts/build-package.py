@@ -10,7 +10,7 @@ import zipfile
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {'qq': '1.1.12', 'minecraft': '1.0.1'}
+VERSIONS = {'qq': '1.1.12', 'minecraft': '1.0.2'}
 QQ_FILES = [
     'src/entry.mjs', 'src/local-qq.mjs', 'src/channels.mjs', 'src/qq-invocation.mjs',
     'src/qq-operations.mjs', 'src/qq-resources.mjs', 'src/qq-runtime.mjs',
