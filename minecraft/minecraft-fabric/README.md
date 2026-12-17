@@ -19,11 +19,15 @@ The existing `minecraft_action` accepts a small family of operations. A connecte
 
 | Intent | Operation | Result |
 | --- | --- | --- |
-| Inspect without capturing pixels | `observe` with `query` set to `state`, `entities`, `terrain`, `inventory`, `station`, `slot:36` or `chat` | Bounded facts, including real entity or slot IDs |
+| Inspect without capturing pixels | `observe` with `query` set to `vitals`, `state`, `entities`, `terrain`, `inventory`, `station`, `slot:36` or `chat` | Bounded facts, including real entity or slot IDs |
 | Inspect visually | `observe` with `scene`, `center` or `details` | Full scene, central half of each dimension, or expanded facts with an image |
 | Aim without moving | `submit` with `skill=lookAt` | Two consecutive hits on one visible entity or block |
 | Follow | `submit` with `skill=follow` | Elapsed game ticks and measured end distance when visible |
 | Check a result | `task` with the original activity and task IDs | Recorded receipt. Queued and running remain pending |
+
+Use `vitals` for food, health and location. `state` includes the wider world and inventory. With `observationProtocol=1`, narrower reads skip unrelated game samplers. A single slot distinguishes a missing address (`slotExists=false`) from an empty slot. Only a full read clears the scene-change barrier. Older clients can still return full facts for local filtering.
+
+A `center` image covers the central half of each axis. With a stable first-person camera, `centerBlock` can identify an unobstructed block within reach along the displayed direction. It may be absent. The body can face another way during a turn. Do not use a crop as full-screen input coordinates. Scene images use 512, 768 or 960 pixels on the long edge according to context and recent performance. A center crop tops out at 768. The game still reads the framebuffer when pixels are requested.
 
 For example, following an entity already identified by a fresh observation takes one tool call. Use a new task ID for new work.
 

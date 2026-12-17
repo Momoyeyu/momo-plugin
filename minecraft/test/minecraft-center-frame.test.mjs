@@ -7,7 +7,7 @@ const permission = {world:'fixture', account:'fixture-player', activityEpoch:1};
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAaElEQVR4nO3ZwQnAMBTDUH3R/VdOd2iggarvbvDR4Fm0SIzESIzESIzESIzESMy1Ex7O7LTFPM5KjMRIjMRIjMRIjMRIjMRIjMRIjMRIjMRIjMRIzPzv4cdJjMRIjMRIjMRIjKcLvO0Gpj4ET+d97n8AAAAASUVORK5CYII=';
 const region = {sourceWidth:321, sourceHeight:161, x:80, y:40, width:160, height:80, encodedWidth:80, encodedHeight:40};
 
-function fixture(protocol = 1, override = {}) {
+function fixture(protocol = 1, override = {}, observationProtocol) {
   const calls = [];
   let allowed = true;
   const adapter = createMinecraftAdapter({
@@ -17,9 +17,10 @@ function fixture(protocol = 1, override = {}) {
       calls.push(command);
       const reply = {epoch:command.epoch, world:command.world, account:command.account};
       if (command.type === 'stop') return {...reply, stopped:true, heldControls:0};
-      if (command.type === 'capabilities') return {...reply, taskProtocol:1, skills:[],
+      if (command.type === 'capabilities') return {...reply, taskProtocol:1, skills:[], observationProtocol,
         ...(protocol === null ? {} : {centerFrameProtocol:protocol})};
-      return {...reply, observedAt:1000, frame:png, pixelsCaptured:true,
+      return {...reply, observedAt:1000, frame:png,
+        ...(command.focus === undefined ? {pixelsCaptured:true} : {focus:command.focus, pixelsCaptured:command.frame}),
         ...(command.centerMaxEdge ? {frameRegion:region} : {}), ...override};
     }},
   });
@@ -74,5 +75,69 @@ test('invalid geometry or PNG dimensions cannot become a usable observation', as
     await assert.rejects(adapter.observe(permission, true, 80), /Invalid Minecraft center frame/);
     assert.equal(calls.at(-1).type, 'stop');
     assert.equal(adapter.status().stopVerified, true);
+  }
+});
+
+test('focused reads request one bounded channel and retire previous aim facts', async () => {
+  const {adapter, calls} = fixture(1, {}, 1);
+  await adapter.capabilities(permission);
+  for (const focus of ['vitals','inventory','slot:0','slot:009','slot:255','entities','station','chat','terrain']) {
+    const reply = await adapter.observe(permission, false, undefined, {focus});
+    assert.equal(reply.focus, focus);
+    assert.equal(reply.pixelsCaptured, false);
+    assert.equal(calls.at(-1).focus, focus);
+    assert.equal('frame' in reply, false);
+    assert.equal('centerMaxEdge' in calls.at(-1), false);
+    assert.equal('sceneMaxEdge' in calls.at(-1), false);
+  }
+  const close = await adapter.observe(permission, true, 80, {focus:'center'});
+  assert.equal(close.focus, 'center');
+  assert.equal(close.frame, png);
+  for (const sceneMaxEdge of [512,768,960]) {
+    const scene = await adapter.observe(permission, true, undefined, {sceneMaxEdge});
+    assert.equal(scene.frame, png);
+    assert.equal(calls.at(-1).sceneMaxEdge, sceneMaxEdge);
+    assert.equal('focus' in calls.at(-1), false);
+  }
+  await assert.rejects(adapter.play({control:'aim',blockIndex:0},permission), /Fresh visible block/);
+});
+
+test('reject unsupported, ambiguous, and cross-world observation modes before dispatch', async () => {
+  const {adapter, calls} = fixture(1, {}, 1);
+  await adapter.capabilities(permission);
+  for (const focus of [null, true, 1, [], {}, 'slot:0\n', 'slot:-1', 'slot:1000', 'slot:all', 'center', 'state', '']) {
+    await assert.rejects(adapter.observe(permission, false, undefined, {focus}), /Invalid/);
+  }
+  for (const sceneMaxEdge of [null,true,'512',0,1024,768.1,Infinity,[]]) {
+    await assert.rejects(adapter.observe(permission, true, undefined, {sceneMaxEdge}), /Invalid/);
+  }
+  await assert.rejects(adapter.observe(permission, false, undefined, {sceneMaxEdge:512}), /Invalid/);
+  await assert.rejects(adapter.observe(permission, true, 80, {sceneMaxEdge:512}), /Invalid/);
+  await assert.rejects(adapter.observe(permission, true, 80, {focus:'terrain'}), /Invalid/);
+  await assert.rejects(adapter.observe(permission, true, undefined, {focus:'center'}), /Invalid/);
+  await assert.rejects(adapter.observe({...permission,account:'changed'}, false, undefined, {focus:'vitals'}), /Unsupported/);
+  assert.equal(calls.length, 1);
+  for (const version of [null, true, '1', 0, 2]) {
+    const older = fixture(1, {}, version);
+    await older.adapter.capabilities(permission);
+    await assert.rejects(older.adapter.observe(permission, false, undefined, {focus:'entities'}), /Unsupported/);
+    assert.equal(older.calls.length, 1);
+    assert.equal((await older.adapter.observe(permission, false)).pixelsCaptured, true);
+  }
+});
+
+test('a receipt for a different observation cannot become input evidence', async () => {
+  for (const [command,override] of [
+    [[false,undefined,{focus:'vitals'}], {focus:'entities'}],
+    [[false,undefined,{focus:'inventory'}], {pixelsCaptured:true}],
+    [[true,undefined,{sceneMaxEdge:512}], {pixelsCaptured:1}],
+    [[true,undefined,{sceneMaxEdge:512}], {frame:png.substring(0,36)}],
+    [[true,undefined,{sceneMaxEdge:512}], {frame:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABAAAAAAg'}],
+  ]) {
+    const {adapter,calls} = fixture(1,override,1);
+    await adapter.capabilities(permission);
+    await assert.rejects(adapter.observe(permission,...command));
+    assert.equal(calls.at(-1).type,'stop');
+    assert.equal(adapter.status().stopVerified,true);
   }
 });

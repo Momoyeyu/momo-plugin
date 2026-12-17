@@ -8,6 +8,7 @@ public final class CenterFrameSmoke {
  }
 
  public static void main(String[] args) {
+  ObservationRequestSmoke.main(args);
   for (double edge : new double[]{0, -1, 769, 0.5, Double.NaN, Double.POSITIVE_INFINITY})
    rejects(() -> CenterFrame.requireEdge(edge));
   rejects(() -> CenterFrame.of(0, 128, 512));
