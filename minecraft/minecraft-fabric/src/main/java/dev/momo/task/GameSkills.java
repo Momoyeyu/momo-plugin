@@ -21,6 +21,18 @@ import net.minecraft.world.RaycastContext;
 public final class GameSkills {
  public static final List<String> NAMES=List.copyOf(SkillArguments.contract().keySet());
  private static Skill placementSneakOwner;
+ private static Skill ladderOwner;
+ public static void holdRung(net.minecraft.client.input.Input input){
+  var owner=ladderOwner;
+  if(owner==null||owner.rung==null)return;
+  var c=owner.c;
+  if(c.player==null||c.world!=owner.proofWorld||!c.player.isAlive()||!c.player.isClimbing()||
+     c.currentScreen!=null||!c.isWindowFocused()||dev.momo.CompanionClient.physicalTakeoverPending())return;
+  input.jumping=owner.rung.rising();
+  input.sneaking=owner.rung.holding();
+  input.movementForward=owner.rung.forward();
+  input.movementSideways=owner.rung.sideways();
+ }
  private GameSkills(){}
  public static String turnPolicy(){return ViewMotion.capability();}
  public static boolean sneaksForPlacement(){return placementSneakOwner!=null;}
@@ -72,6 +84,7 @@ public final class GameSkills {
   final BaritoneNavigator navigation=new BaritoneNavigator();
   final FollowSpacing spacing=new FollowSpacing();
   private boolean crossedGoal;
+  private LadderArrival rung;
   private int correctionAttempts, landingTicks;
   private TargetView view;
   private TargetView view(){if(view==null)view=new TargetView();return view;}
@@ -97,6 +110,7 @@ public final class GameSkills {
     boolean surface=skill.equals("navigate")&&args.has("height")&&args.get("height").getAsString().equals("surface");
     pos=surface&&!args.has("y")?new BlockPos(integer(args,"x",-30000000,30000000),c.player.getBlockY(),integer(args,"z",-30000000,30000000)):position(args);
     if(!c.world.isChunkLoaded(pos)||!NavigationBounds.within(c.player.getX(),c.player.getY(),c.player.getZ(),pos.getX(),pos.getY(),pos.getZ(),surface))throw new TaskRuntime.Rejected("outside_known_terrain");
+    if(skill.equals("navigate")&&args.has("holdTicks")&&surface)throw new TaskRuntime.Rejected("exact_height_required");
     if(!skill.equals("navigate")&&!visible(pos)){
      if(skill.equals("mine")&&BlockSight.visibleAbsence(c,pos)){
       BlockReceipts.CURRENT.observeAbsence(c.world,c.player.getUuidAsString(),c.world.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ());
@@ -487,9 +501,22 @@ public final class GameSkills {
   }
   private static String digest(String value){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}}
   private TaskRuntime.Step navigateTick(){
+   if(rung!=null)return settleRung();
    boolean arrived=navigation.arrived();
+   var feet=c.player.getBlockPos();
+   boolean surface=args.has("height")&&"surface".equals(args.get("height").getAsString());
+   if(args.has("holdTicks")&&arrived&&!c.world.getBlockState(pos).isOf(net.minecraft.block.Blocks.LADDER))
+    return TaskRuntime.Step.failed("ladder_required");
+   if(!surface&&c.player.isClimbing()&&
+      feet.getX()==pos.getX()&&feet.getZ()==pos.getZ()&&Math.abs(feet.getY()-pos.getY())<=1&&
+      c.world.getBlockState(pos).isOf(net.minecraft.block.Blocks.LADDER)){
+    haltNavigation();
+    rung=new LadderArrival(args.has("holdTicks")?args.get("holdTicks").getAsInt():LadderArrival.DEFAULT_HOLD);
+    ladderOwner=this;
+    return settleRung();
+   }
    boolean supported=c.player.isOnGround()||c.player.isTouchingWater()||c.player.isClimbing();
-   phase=NavigationBounds.arrivalTicks(arrived,supported,phase);
+   phase=NavigationBounds.arrivalTicks(arrived,supported&&!args.has("holdTicks"),phase);
    if(phase>=4){
     haltNavigation();
     c.player.setPitch(NavigationBounds.horizonPitch(c.player.getPitch()));
@@ -498,7 +525,6 @@ public final class GameSkills {
    if(arrived)crossedGoal=true;
    if(NavigationBounds.failed(arrived,navigation.failed())){
     if(crossedGoal&&!supported&&++landingTicks<=12)return TaskRuntime.Step.running();
-    boolean surface=args.has("height")&&"surface".equals(args.get("height").getAsString());
     if(surface||!NavigationBounds.canRecenter(crossedGoal,c.player.isOnGround(),correctionAttempts,
         c.player.getBlockPos().getSquaredDistance(pos)))return TaskRuntime.Step.failed("unreachable");
     haltNavigation();
@@ -508,6 +534,18 @@ public final class GameSkills {
    }
    return TaskRuntime.Step.running();
   }
+  private TaskRuntime.Step settleRung(){
+   var p=c.player;
+   if(c.world!=proofWorld||!p.isClimbing()||!c.world.getBlockState(pos).isOf(net.minecraft.block.Blocks.LADDER)||
+      p.getBlockX()!=pos.getX()||p.getBlockZ()!=pos.getZ()||Math.abs(p.getY()-pos.getY())>2)
+    return TaskRuntime.Step.failed("target_lost");
+   rung.move(p.getX(),p.getY(),p.getZ(),p.getYaw(),pos.getX(),pos.getY(),pos.getZ());
+   if(rung.settled()){
+    return done(Map.of("x",p.getX(),"y",p.getY(),"z",p.getZ(),"arrived",true,"climbing",true,"stableTicks",rung.stableTicks(),"released",true));
+   }
+   return rung.expired()?TaskRuntime.Step.failed("unreachable"):TaskRuntime.Step.running();
+  }
+
   private Integer requestedFollowTicks(){
    return args.has("ticks") ? args.get("ticks").getAsInt() : null;
   }
@@ -697,8 +735,10 @@ public final class GameSkills {
   public void resume(){if(Set.of("inventory","workstation","craft","trade","waitFor","rename").contains(skill)&&c.currentScreen!=ownedScreen)throw new IllegalStateException("station_screen_changed");if(skill.equals("navigate"))go(pos);}
   public void stop(){abortNavigation();release();}
   private void releasePlacementSneak(){bedFacingSince=0;if(placementSneakOwner==this)placementSneakOwner=null;}
-  private void release(){resetMotion();releasePlacementSneak();escape.reset();if(c.interactionManager!=null){c.interactionManager.cancelBlockBreaking();if(c.player!=null&&c.player.isUsingItem())c.interactionManager.stopUsingItem(c.player);}c.options.forwardKey.setPressed(false);c.options.backKey.setPressed(false);c.options.jumpKey.setPressed(false);c.options.sneakKey.setPressed(false);c.options.sprintKey.setPressed(false);c.options.attackKey.setPressed(false);c.options.useKey.setPressed(false);}
+  private void release(){if(ladderOwner==this)ladderOwner=null;rung=null;resetMotion();releasePlacementSneak();escape.reset();if(c.interactionManager!=null){c.interactionManager.cancelBlockBreaking();if(c.player!=null&&c.player.isUsingItem())c.interactionManager.stopUsingItem(c.player);}c.options.forwardKey.setPressed(false);c.options.backKey.setPressed(false);c.options.jumpKey.setPressed(false);c.options.sneakKey.setPressed(false);c.options.sprintKey.setPressed(false);c.options.attackKey.setPressed(false);c.options.useKey.setPressed(false);}
   public Map<String,Object> progress(){
+   if(rung!=null)return Map.of("skill",skill,"ticks",ticks,
+    "phase",rung.holding()?"holding_rung":"climbing","stableTicks",rung.stableTicks());
    if(skill.equals("follow"))return Map.of("skill",skill,"ticks",ticks,
     "phase",lostTicks>0?"last_seen":swimming?"swimming":navigating?"following":"nearby");
    return Map.of("skill",skill,"ticks",ticks,"phase",craftPhase);

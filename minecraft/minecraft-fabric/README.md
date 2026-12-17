@@ -33,6 +33,8 @@ For example, following an entity already identified by a fresh observation takes
 
 `lookAt` takes either `{"entityId":7}` or a complete `{"x":5,"y":64,"z":-2}`. Within a plan, `origin` offsets only coordinates. A task ID with an unknown outcome must be reconciled before requesting another effect. An expired follow that has lost sight of the target ends with `target_lost`. A successful timed follow can still report `nearby=false`.
 
+For an exact ladder cell, `navigate` can hold position for `holdTicks` (8–200, default 20). The receipt records the actual consecutive stable ticks. Grip releases on completion, stop, lease expiry, pause or takeover. To remain at the destination, choose a standable landing. Using `holdTicks` on level ground is rejected.
+
 ### Runtime boundaries
 
 The bridge discovers a running instance on loopback. Each session is bound to its process, world, account and lease. Game reads and world mutations run on the game thread. Image encoding runs off-thread. `centerFrameProtocol=1` permits a bounded native crop before PNG encoding. Capture still reads the game framebuffer. An older client can be cropped by the desktop after transfer.

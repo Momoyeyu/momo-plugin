@@ -3,6 +3,7 @@ public final class NavigationBoundsSmoke {
  public static void main(String[] args){
   TurnMotionSmoke.main(args);
   CenterFrameSmoke.main(args);
+  LadderArrivalSmoke.main(args);
   SurfaceGoalsSmoke.main(args);
   if(!NavigationBounds.canRecenter(true,true,0,1) || NavigationBounds.canRecenter(false,true,0,1)
        || NavigationBounds.canRecenter(true,false,0,1) || NavigationBounds.canRecenter(true,true,1,1)

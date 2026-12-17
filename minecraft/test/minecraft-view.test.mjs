@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import {createMinecraftAdapter} from '../src/minecraft-adapter.mjs';
 import {planSteps, skills, validateSkill} from '../src/minecraft-skills.mjs';
 
+test('ladder holds are explicitly bounded and cannot keep keys pressed indefinitely',()=>{
+  for(const holdTicks of [8,20,60,200])
+    validateSkill('navigate',{x:4,y:66,z:-15,holdTicks});
+  for(const holdTicks of [0,7,201,1.25,'100'])
+    assert.throws(()=>validateSkill('navigate',{x:4,y:66,z:-15,holdTicks}),/Invalid/u);
+});
+
 test('lookAt accepts exactly one concrete block or one observed entity',()=>{
   for(const args of [{entityId:12},{x:-9,y:63,z:15}]) assert.deepEqual(validateSkill('lookAt',args),args);
   for(const bad of [{},{x:2,y:1},{entityId:1,x:0,y:1,z:0},{entityId:1,slot:3},
