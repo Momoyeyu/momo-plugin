@@ -40,3 +40,21 @@ For each tick of an observed turn we computed the Euclidean angular error in yaw
 | Additional eight recordings | 1,329 | 9.78° | 5.05° | 4.63° |
 
 For the last set, mean duration error was 2.59 ticks for the model and 2.32 for the curve. Three seeds gave 4.61–4.63° trajectory error. All 1,329 strokes settled in the reference simulation. This checks a known endpoint only. It cannot measure whether a player finds the behavior natural or whether a model selected the right target.
+
+## Short level movement
+
+Use the same Python environment with SciPy 1.18.1 and NumPy 2.5.3. Run the following in this directory. Only the last command needs the public movement logs.
+
+```sh
+python3 stride-fit.py "$OUTPUT_DIR/stride-q1.txt"
+cmp "$OUTPUT_DIR/stride-q1.txt" ../minecraft-fabric/src/main/resources/momo/stride-q1.txt
+python3 stride-sweep.py "$INPUT_DIR"
+```
+
+The reference policy has SHA-256 `956bd0e3d81cf4a75ac122b24e188d2ef0a994c09133aa0cfa81f29d67e2a268`. Training uses a small discounted Markov decision process, solved offline with value iteration. The simulator has no game map. The 42 distance bins, 19 signed speed bins and 11 angular error bins define 8,778 states. Each state stores one ASCII digit, the index of the highest-valued action.
+
+For each candidate step the solver averages three simulated ground responses. It rewards arriving with room to coast and penalizes extra ticks, lateral drift, overshooting and sprinting while badly misaligned. It distributes probability to adjacent states by trilinear interpolation. The update is `Q(s,a) = R(s,a) + 0.988 Σ P(s′|s,a) V(s′)` followed by `V(s) = maxₐ Q(s,a)`. The reference run reached a maximum value change below 10⁻⁸ after 270 updates. Each client tick supplies fresh measured motion. Runtime needs a table lookup and no learning environment.
+
+`stride-sweep.py` independently computes the median speed at 11 equal intervals of angular progress, with one vote per turn. The filter selects 599 predominantly horizontal turns of 44–182° over 4–38 ticks in the same 14 training recordings. Compare its output with `SWEEP` in `ApproachMotion.java`. No log, training framework, save or player name is part of the component.
+
+`StridePolicySmoke` tests switching, invalid input, a missing/damaged table and 24,000 seeded approaches across four simplified motion regimes. It checks coast after release and the 9° per-tick cap on this controller. For a live release, also check a moving target, a mid-route obstacle, a change of elevation, pause, manual input and normal termination. The simulator alone does not cover collision, tick scheduling, user preference or server corrections.
