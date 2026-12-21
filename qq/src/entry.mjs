@@ -1,4 +1,13 @@
-export { QQChannel, ChannelError } from './channels.mjs';
+import { QQChannel as ManagedChannel } from './channels.mjs';
+export { ChannelError } from './channels.mjs';
+
+// A signed mod may outlive its host. Hosts predating typed labels accept
+// only a string in displayText and would otherwise reject the whole event.
+export class QQChannel extends ManagedChannel {
+  constructor(config, options) {
+    super(config, { structuredDisplay: false, ...options });
+  }
+}
 export { QQRuntimeManager, QQRuntimeError } from './qq-runtime.mjs';
 export { createManagedQQRuntime } from './qq-invocation.mjs';
 export { prepareSettingsChange } from './settings-tools.mjs';
