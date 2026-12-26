@@ -53,14 +53,14 @@ async function writeRunConfig(path, value, limit = 64 * 1024) {
 }
 
 /** Prepare only preinstalled, fully qualified resources; never download or scan QQ. */
-export async function prepareQQInvocation(input) {
+export async function prepareQQInvocation(input, signal) {
   try {
     const config = trustedConfig(input);
     await validatedPaths(config);
     const rawManifest = await privateFile(config.manifestPath);
     valid(rawManifest.equals(await readFile(new URL('../resources.lock.json', import.meta.url))));
     const manifest = JSON.parse(rawManifest);
-    const qualified = await qualifyQQResources({ root: config.resourceRoot, manifest });
+    const qualified = await qualifyQQResources({ root: config.resourceRoot, manifest, signal });
     valid(qualified.qq.version === '6.9.95' && qualified.qq.buildVersion === '48517');
     const temporaryRoot = join(config.dataRoot, 'tmp'), nativeHome = join(config.dataRoot, 'home');
     for (const path of [temporaryRoot, nativeHome]) {
@@ -120,7 +120,9 @@ export function createQQDiagnosticRecorder(input) {
 export function createManagedQQRuntime(input) {
   const config = trustedConfig(input);
   return new QQRuntimeManager({
-    prepareInvocation: () => prepareQQInvocation(config),
+    // The first IPC frame waits for the OS to load the native QQ framework.
+    prepareTimeoutMs: 25000,
+    prepareInvocation: signal => prepareQQInvocation(config, signal),
     onDiagnostic: createQQDiagnosticRecorder(config),
     forgetSession: async () => {
       await privateDirectory(config.privateRoot);
