@@ -4,7 +4,7 @@
 
 ## Install
 
-Open **Settings → Mods**, select QQ or Minecraft and enable it. For manual installation, download a `.momomod` from [Releases](https://github.com/Momoyeyu/momo-plugin/releases) and import it there.
+Open **Settings → Customize → Mods** in momo. Install QQ or Minecraft, enable it, then select the settings icon on its row. To install a signed package manually, import its `.momomod` file from [Releases](https://github.com/Momoyeyu/momo-plugin/releases).
 
 - **QQ** requires Tencent QQ for Mac **6.9.95 build 48517** at `/Applications/QQ.app`. On enable, momo privately copies the native resource files identified by the signed SHA-256 inventory. Allow about 850 MiB of free space. Mismatched or missing resources leave login unavailable. After correcting the installed QQ version, disable and enable the Mod again. Use momo's QQ login control to request a QR code. The integration starts with a fresh private session.
 - **Minecraft (optional Fabric integration)** adds world information and longer tasks such as gathering and building. The companion JAR requires an existing Java 1.21.1 Fabric instance, Java 21, Fabric Loader 0.16.14 and Fabric API 0.116.4+1.21.1. Place [Baritone API Fabric 1.11.3](https://github.com/cabaletta/baritone/releases/tag/v1.11.3) into that instance's mods directory. Its file is `baritone-api-fabric-1.11.3.jar` and its SHA-256 is `f9a9b17a41d7d7ad22c759058b14fd01e3319663282e66f99e18153237fa6767`. From a checkout you can run `python3 scripts/prepare-minecraft-runtime.py --destination "/absolute/path/to/instance/mods"` to fetch and verify the dependency. Install the companion into the same instance from momo, restart the game and select the running world in momo.
@@ -14,6 +14,15 @@ For other Java versions, the macOS desktop source also has a game-window mode. S
 [Minecraft controls and local inference](minecraft/minecraft-fabric/README.md) explains what momo can see, how to interrupt a task and how to test the Fabric component.
 
 Stopping or uninstalling a momo Mod leaves its private history in the profile. Fabric mods use the selected game's mods directory. Remove them there when you want to change the game installation.
+
+## Set up QQ
+
+1. Under **Account**, scan the QR code with **momo’s QQ account**. The saved session can reconnect when you start a conversation. Closing settings leaves it signed in.
+2. Enter **your own** profile number in **My QQ number**. Check the friend remark or nickname when available. The saved QQ number identifies you. A matching name or a phone number used to sign in does not establish identity.
+3. Under **Permissions**, choose **Who can chat**. A new profile starts with **Only me** and **Group replies** off. Existing profiles keep their choices. To let a friend chat, select **Allowlist** and include each person you want to hear from, including yourself.
+4. For a group, add the group to **Allowed groups** and choose **Mentions only** or **When relevant**. The sender must also be in scope. With **Mentions only**, a message must directly tag momo. Typing her name or mentioning everyone is insufficient.
+
+Open the phone in chat to read conversations. Ask momo to look up an earlier message, preview a saved sticker or reply with it. If a message type is unavailable, momo can still see that a message arrived. **More permissions** controls starting conversations, handling friend requests and managing groups.
 
 ## Build release packages
 
