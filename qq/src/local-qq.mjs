@@ -3,8 +3,9 @@ import { constants } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { qualifyQQResources } from './qq-resources.mjs';
+import { qualifyQQResources, validateResourceManifest, visitResources } from './qq-resources.mjs';
 import { QQRuntimeError } from './qq-runtime.mjs';
+import { privateDirectory, privateFile } from './qq-invocation.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const originals = new Map([
@@ -68,23 +69,29 @@ async function stageResources(cache, destination, manifest, lock, vendor) {
   try {
     const resources = join(staging, 'resources');
     await mkdir(resources, { mode: 0o700 });
-    for (const entry of manifest.entries) {
+    // Create real directories before placing any link. No path in a fresh
+    // staging area may be written through a symlink from the same inventory.
+    const parents = new Set(manifest.entries.map(entry => dirname(entry.path)));
+    await visitResources([...parents], parent =>
+      mkdir(join(resources, parent), { recursive: true, mode: 0o700 }));
+    await visitResources(manifest.entries, async entry => {
       const target = join(resources, entry.path);
-      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
       const original = originals.get(entry.path);
       if (!original && !vendorPath.test(entry.path)) throw new QQRuntimeError('RESOURCE_INVALID');
       const source = original ? join(root, original) : join(vendor, entry.path.slice('QQRuntime.app/'.length));
       if (entry.symlink) {
         if (await readlink(source) !== entry.symlink) throw new QQRuntimeError('RESOURCE_INVALID');
         await symlink(entry.symlink, target);
-      } else {
-        if (await realpath(source) !== source) throw new QQRuntimeError('RESOURCE_INVALID');
-        // APFS can clone the immutable bytes into an independent inode.
-        await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-        const executable = entry.path === manifest.roles.bootstrap || ((await lstat(source)).mode & 0o100) !== 0;
-        await chmod(target, executable ? 0o700 : 0o600);
+        return;
       }
-    }
+      if (await realpath(source) !== source) throw new QQRuntimeError('RESOURCE_INVALID');
+      const info = await lstat(source);
+      if (!info.isFile()) throw new QQRuntimeError('RESOURCE_INVALID');
+      // APFS can clone the immutable bytes into an independent inode.
+      await copyFile(source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      const executable = entry.path === manifest.roles.bootstrap || (info.mode & 0o100) !== 0;
+      await chmod(target, executable ? 0o700 : 0o600);
+    });
     await qualifyQQResources({ root: resources, manifest });
     await writeFile(join(staging, 'manifest.json'), lock, { mode: 0o600, flag: 'wx' });
     await rename(staging, destination);
@@ -94,14 +101,11 @@ async function stageResources(cache, destination, manifest, lock, vendor) {
 }
 
 export async function localQQConfig(privateRoot, application = '/Applications/QQ.app') {
-  const info = await lstat(privateRoot);
-  if (await realpath(privateRoot) !== privateRoot || !info.isDirectory() ||
-      info.uid !== process.getuid() || (info.mode & 0o077)) throw new QQRuntimeError('RESOURCE_INVALID');
+  await privateDirectory(privateRoot);
   const lock = await readFile(join(root, 'resources.lock.json'));
-  const manifest = JSON.parse(lock);
   const cache = join(privateRoot, 'resources');
   await mkdir(cache, { recursive: true, mode: 0o700 });
-  if (await realpath(cache) !== cache) throw new QQRuntimeError('RESOURCE_INVALID');
+  await privateDirectory(cache);
   const directory = join(cache, createHash('sha256').update(lock).digest('hex'));
   const config = {
     privateRoot, resourceRoot: join(directory, 'resources'), manifestPath: join(directory, 'manifest.json'),
@@ -111,6 +115,9 @@ export async function localQQConfig(privateRoot, application = '/Applications/QQ
   let existing;
   try { existing = await lstat(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!existing) {
+    // Validate all paths before creating anything from a new manifest.
+    const manifest = JSON.parse(lock);
+    validateResourceManifest(manifest);
     const candidates = await matchingVendorCaches(cache, directory, manifest);
     const sources = [...candidates.map(item => item.vendor), application];
     for (const [index, source] of sources.entries()) {
@@ -122,9 +129,10 @@ export async function localQQConfig(privateRoot, application = '/Applications/QQ
       }
     }
     await retireCopies(candidates, manifest);
-  } else if (!existing.isDirectory() || await realpath(directory) !== directory ||
-             !(await readFile(config.manifestPath)).equals(lock)) {
-    throw new QQRuntimeError('RESOURCE_INVALID');
+  } else {
+    await privateDirectory(directory);
+    const saved = await privateFile(config.manifestPath, lock.length);
+    if (!saved.equals(lock)) throw new QQRuntimeError('RESOURCE_INVALID');
   }
   for (const path of [config.dataRoot, config.controlRoot]) await mkdir(path, { recursive: true, mode: 0o700 });
   try { await writeFile(config.canaryPath, 'momo-private-barrier-check\n', { mode: 0o600, flag: 'wx' }); }

@@ -30,7 +30,7 @@ async function fixture(t) {
   await write(join(profile,'data','keep'),'private session');
   const src=join(root,'src');
   await mkdir(src);
-  for(const name of ['local-qq.mjs','qq-resources.mjs','qq-runtime.mjs','qq-operations.mjs']){
+  for(const name of ['local-qq.mjs','qq-resources.mjs','qq-invocation.mjs','qq-runtime.mjs','qq-operations.mjs']){
     await copyFile(new URL('../src/'+name, import.meta.url),join(src,name));
   }
   const {localQQConfig}=await import(pathToFileURL(join(src,'local-qq.mjs')));
@@ -48,7 +48,7 @@ async function fixture(t) {
     await write(join(root,'resources.lock.json'),inventory);
     return localQQConfig(profile,app);
   }
-  return {profile,app,prepare};
+  return {profile, app, prepare, load: () => localQQConfig(profile, app), lock: join(root, 'resources.lock.json')};
 }
 
 test('updates reuse only verified native resources and keep the private account untouched',async t=>{
@@ -75,4 +75,72 @@ test('unrecognized files, links and incomplete inventories are never recursively
   assert.equal(await readFile(join(first.resourceRoot,'notes'),'utf8'),'not managed');
   assert.equal(await readFile(join(linked,'keep'),'utf8'),'private session');
   assert.equal((await readdir(join(profile,'resources'))).length,3);
+});
+
+test('resource work drains started visits when one fails and does not keep scheduling', async () => {
+  const { visitResources } = await import('../src/qq-resources.mjs');
+  const seen = [], drained = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const firstFailure = new Error('copy rejected');
+  let settled = false;
+  const copying = visitResources(Array.from({ length: 18 }, (_, i) => i), async i => {
+    seen.push(i);
+    if (i === 1) throw firstFailure;
+    await blocked;
+    drained.push(i);
+  });
+  const rejection = assert.rejects(copying, error => error === firstFailure).then(() => { settled = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  assert.deepEqual(seen, [0, 1, 2, 3]);
+  release();
+  await rejection;
+  assert.deepEqual(drained, [0, 2, 3]);
+  assert.equal(seen.length, 4);
+});
+
+test('a broken source on first enable leaves no staged files and can be retried', async t => {
+  const { profile, prepare } = await fixture(t);
+  await assert.rejects(prepare('first', true), { code: 'RESOURCE_INVALID' });
+  assert.deepEqual(await readdir(join(profile, 'resources')), []);
+  assert.equal(await readFile(join(profile, 'data', 'keep'), 'utf8'), 'private session');
+  const verified = await prepare('first');
+  assert.equal(await readFile(join(verified.resourceRoot, roles.worker), 'utf8'), 'first');
+  assert.equal((await readdir(join(profile, 'resources'))).length, 1);
+});
+
+test('reject ambiguous inventory paths before allocating a staging area', async t => {
+  const { profile, prepare, load, lock } = await fixture(t);
+  const old = await prepare('first');
+  const manifest = JSON.parse(await readFile(lock, 'utf8'));
+  const conflicting = roles.runtime + '/child';
+  manifest.entries.push({ path: conflicting, sha256: digest('no data') });
+  manifest.dependencyClosure.push(conflicting);
+  await write(lock, JSON.stringify(manifest));
+  await assert.rejects(load(), { code: 'RESOURCE_INVALID' });
+  assert.equal((await readdir(join(profile, 'resources'))).length, 1);
+  assert.equal(await readFile(join(old.resourceRoot, roles.worker), 'utf8'), 'first');
+});
+
+test('a cancelled resource batch drains active copies and starts no further files', async () => {
+  const { visitResources } = await import('../src/qq-resources.mjs');
+  const controller = new AbortController();
+  let finished = 0;
+  const work = visitResources([1, 2, 3, 4, 5, 6], async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    finished++;
+  }, controller.signal);
+  controller.abort();
+  await assert.rejects(work, { code: 'RESOURCE_INVALID' });
+  assert.equal(finished, 4);
+});
+
+test('a cached resource manifest must still be the private file installed with that cache', async t => {
+  const { profile, prepare, load, lock } = await fixture(t);
+  const first = await prepare('first');
+  await rm(first.manifestPath);
+  await symlink(lock, first.manifestPath);
+  await assert.rejects(load(), { code: 'RESOURCE_INVALID' });
+  assert.equal(await readFile(join(profile, 'data', 'keep'), 'utf8'), 'private session');
 });

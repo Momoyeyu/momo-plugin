@@ -19,11 +19,11 @@ function trustedConfig(input) {
   valid(config.manifestPath !== config.canaryPath);
   return Object.freeze(config);
 }
-async function privateDirectory(path) {
+export async function privateDirectory(path) {
   const stat = await lstat(path);
   valid(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid() && (stat.mode & 0o077) === 0 && await realpath(path) === path);
 }
-async function privateFile(path, limit = 4 * 1024 * 1024) {
+export async function privateFile(path, limit = 4 * 1024 * 1024) {
   valid(await realpath(path) === path);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
