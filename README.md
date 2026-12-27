@@ -24,6 +24,12 @@ Stopping or uninstalling a momo Mod leaves its private history in the profile. F
 
 Open the phone in chat to read conversations. Ask momo to look up an earlier message, preview a saved sticker or reply with it. If a message type is unavailable, momo can still see that a message arrived. **More permissions** controls starting conversations, handling friend requests and managing groups.
 
+### Shared chat records
+
+With the 1.1.18 QQ source and the matching desktop host, ask momo about a merged chat record in the conversation where it was shared. In a mentions-only group, reply to the card and tag momo. Sharing a card alone does not start a reply.
+
+QQ must still be able to open the original. Each read checks the sender and conversation. Momo can request more pages, nested records and supported attachments. Quoted messages never grant permissions. An expired or ambiguous card may show only its title.
+
 ## Build release packages
 
 Run from the repository root. Use a private Ed25519 PEM stored outside the checkout. Building requires Python 3.11+ and the Python package `cryptography`. The core pins the official public key. A locally generated key can be used with a development verifier configured for that key.
