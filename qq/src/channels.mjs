@@ -249,6 +249,7 @@ export class QQChannel extends PersonalChannel {
       groupCard: event.sender?.card,
       groupName: event.group_name,
       providerMessageId: String(event.message_id ?? id),
+      providerSequence: event.provider_sequence,
       mentionedSelf: event.mentioned_self === true,
       replyMessageId: event.reply_message_id,
       replySequence: event.reply_sequence,
@@ -297,6 +298,16 @@ export class QQChannel extends PersonalChannel {
     const permission=QQ_OPERATIONS[operation];if(!permission)throw error('INPUT','Unknown QQ action');
     if(this.closed||this.quarantined||!this.active()||this.status!=='connected'||this.actualSelfId!==this.config.expectedSelfId)throw error('PLUGIN_UNAVAILABLE','QQ account is not available');
     if(this.config.permissions?.[permission]!==true)throw error('FORBIDDEN','QQ action permission was not granted');
+    if(operation==='history.list'||params.forwardElementId){
+      this.check(params.peerId,'history');
+      // The worker checked the envelope against this exact list. A fresh
+      // group grant alone cannot validate a result after its senders changed.
+      if(qqGroup(params.peerId)){
+        const people=this.config.allowlistEnabled ? this.config.allowlist : undefined;
+        if(params.scopePeerIds?.length!==people?.length || people?.some((id,i)=>params.scopePeerIds[i]!==id))
+          throw error('FORBIDDEN','QQ sender policy changed during the read');
+      }
+    }
     if(['media.send','message.send'].includes(operation)&&replyMode)this.check(params.peerId,'reply');
     if(['private.send','group.send','media.send','message.send'].includes(operation)&&!(['media.send','message.send'].includes(operation)&&replyMode)&&!this.proactiveAllowed(params.peerId))throw error('FORBIDDEN','Proactive QQ scope, quiet hours or quota does not allow this action');
     if(operation==='message.send' && ['forward_single','forward'].includes(params.parts?.[0]?.type)) {
@@ -316,9 +327,8 @@ export class QQChannel extends PersonalChannel {
     if(['contacts.list','friends.listRequests'].includes(operation)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
     const forwardSource = operation==='message.send' && params.parts[0].type==='forward_single' ? params.parts[0].sourcePeerId : undefined;
     if (qqGroup(forwardSource ?? params.peerId) && this.config.allowlistEnabled && (
-      ['stickers.collect','media.incoming','media.fetch','groups.members'].includes(operation) ||
-      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward','forward_single'].includes(part.type))) ||
-      (operation === 'history.list' && params.forwardElementId))) {
+      ['stickers.collect','media.incoming','media.fetch','groups.members','history.list'].includes(operation) ||
+      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward','forward_single'].includes(part.type))))) {
       params.scopePeerIds = [...this.config.allowlist];
     }
     if(operation==='groups.list')params.scopePeerIds=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId).map(value=>qqGroup(value)?value:`group:${value}`);
