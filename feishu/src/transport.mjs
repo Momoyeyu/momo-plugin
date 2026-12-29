@@ -1,3 +1,4 @@
+import https from 'node:https';
 import { AppType, Client, DefaultCache, Domain, EventDispatcher, WSClient } from '@larksuiteoapi/node-sdk';
 import { boundDispatcher, incoming, receipt, RECEIVE, replyPayload, validId } from './messages.mjs';
 
@@ -19,7 +20,8 @@ async function request({ url, method, data, headers }, signal) {
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (response.status === 429) throw new PlatformError('RATE_LIMITED');
-  if ([401, 403].includes(response.status)) throw new PlatformError('PERMISSION_DENIED');
+  if (response.status === 401) throw new PlatformError('AUTH_FAILED');
+  if (response.status === 403) throw new PlatformError('PERMISSION_DENIED');
   if (!response.ok && response.status !== 400) throw new PlatformError('CONNECTION_FAILED');
   const result = await response.json();
   if (!response.ok && !result?.code) throw new PlatformError('CONNECTION_FAILED');
@@ -29,6 +31,12 @@ async function request({ url, method, data, headers }, signal) {
         !endpoint.hostname.endsWith('.feishu.cn') || endpoint.port) {
       throw new PlatformError('PERMISSION_DENIED');
     }
+    // WSClient multiplies these values by 1,000 and passes them straight to
+    // setTimeout. Missing, zero or overflowing intervals cause a 1 ms loop.
+    const { PingInterval, ReconnectInterval, ReconnectNonce = 0 } = result.data.ClientConfig ?? {};
+    const seconds = n => Number.isInteger(n) && n > 0 && n * 1000 <= 2 ** 31 - 1;
+    if (!seconds(PingInterval) || !seconds(ReconnectInterval) ||
+        (ReconnectNonce !== 0 && !seconds(ReconnectNonce))) throw new PlatformError('CONFIG');
   }
   return result;
 }
@@ -69,7 +77,7 @@ function api({ appId, credential, signal }, routeRequest) {
   });
   async function bot() {
     const info = await client.request({ method: 'GET', url: BOT });
-    if (info?.code !== 0 || !validId(info.bot?.open_id) ||
+    if (info?.code !== 0 || !validId(info.bot?.open_id) || !info.bot.open_id.startsWith('ou_') ||
         (info.bot.activate_status !== undefined && info.bot.activate_status !== 2)) {
       throw new PlatformError('PERMISSION_DENIED');
     }
@@ -147,13 +155,13 @@ export function platform({ binding, credential, receive, signal, active, callbac
     }
     // Token refresh happens inside Client.message.reply. Revalidate only
     // after that await, directly before the one permitted external POST.
-    if (!active() || operation.signal?.aborted) throw new PlatformError('CANCELLED');
+    if (!active() || operation.epoch.aborted || operation.signal?.aborted) throw new PlatformError('CANCELLED');
     try {
       if (await operation.beforeDispatch() === false) throw new Error();
     } catch {
       throw new PlatformError('CANCELLED');
     }
-    if (!active() || operation.signal?.aborted) throw new PlatformError('CANCELLED');
+    if (!active() || operation.epoch.aborted || operation.signal?.aborted) throw new PlatformError('CANCELLED');
     operation.dispatched = true;
     return execute(options, operation);
   }
@@ -165,12 +173,19 @@ export function platform({ binding, credential, receive, signal, active, callbac
       return accept(receive, incoming(data, binding), socketEpoch.signal);
     },
   });
+  // WSClient 1.78.0 only retains an upgraded socket. A session-local
+  // agent also lets close() abort a pending upgrade without touching peers.
+  const agent = new https.Agent();
   const socket = new WSClient({
-    ...options, autoReconnect: true, handshakeTimeoutMs: 8000, wsConfig: { pingTimeout: 10 },
+    ...options, agent, autoReconnect: true, handshakeTimeoutMs: 8000, wsConfig: { pingTimeout: 10 },
     ...callbacks,
     onReconnecting() {
       socketEpoch.abort();
       socketEpoch = new AbortController();
+      // The pinned SDK leaves its fragment cache alive across reconnects.
+      // Use its own reset and sweep methods to keep partial frames local.
+      socket.dataCache.destroy();
+      socket.dataCache.clearAtInterval();
       callbacks.onReconnecting();
     },
     onError: () => callbacks.onError(connectionCode ?? 'CONNECTION_FAILED'),
@@ -190,6 +205,7 @@ export function platform({ binding, credential, receive, signal, active, callbac
     close() {
       socketEpoch.abort();
       socket.close({ force: true });
+      agent.destroy();
     },
     async send(outgoing) {
       const payload = replyPayload(outgoing, binding);
@@ -197,7 +213,8 @@ export function platform({ binding, credential, receive, signal, active, callbac
       const { signal: cancel, beforeDispatch, route } = outgoing;
       const { uuid } = payload.data;
       if (inflight.has(uuid)) return { status: 'unknown', code: 'OUTCOME_UNKNOWN' };
-      const operation = { signal: cancel, beforeDispatch, url: REPLY + payload.path.message_id + '/reply' };
+      const operation = { signal: cancel, epoch: socketEpoch.signal, beforeDispatch,
+        url: REPLY + payload.path.message_id + '/reply' };
       inflight.set(uuid, operation);
       try {
         const response = await client.im.message.reply(payload);
@@ -208,7 +225,7 @@ export function platform({ binding, credential, receive, signal, active, callbac
           return { status: 'failed', code };
         }
         if (operation.dispatched) return { status: 'unknown', code: 'OUTCOME_UNKNOWN' };
-        if (signal.aborted || cancel?.aborted || !active() || code === 'CANCELLED') {
+        if (signal.aborted || operation.epoch.aborted || cancel?.aborted || !active() || code === 'CANCELLED') {
           return { status: 'cancelled', code: 'CANCELLED' };
         }
         return { status: 'failed', code };

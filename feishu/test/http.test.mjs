@@ -8,8 +8,12 @@ test('real SDK request path keeps secrets local and distinguishes 429, 403, and 
   const calls = [];
   const replies = [
     [429, { code: 99991400 }, 'failed', 'RATE_LIMITED'],
+    [401, { code: 99991663 }, 'failed', 'AUTH_FAILED'],
     [403, { code: 99991672 }, 'failed', 'PERMISSION_DENIED'],
     [400, { code: 230020 }, 'failed', 'RATE_LIMITED'],
+    [400, { code: 230017 }, 'failed', 'PERMISSION_DENIED'],
+    [400, { code: 230111 }, 'failed', 'NOT_SENT'],
+    [400, { code: 232009 }, 'failed', 'NOT_SENT'],
     [400, { code: 230049 }, 'unknown', 'OUTCOME_UNKNOWN'],
     [500, { code: 99991400 }, 'unknown', 'OUTCOME_UNKNOWN'],
     [200, { code: 0, data: { message_id: 'om_ok' } }, 'accepted'],
@@ -48,11 +52,12 @@ test('real SDK request path keeps secrets local and distinguishes 429, 403, and 
 test('socket discovery rejects untrusted and malformed endpoints before handshake', async t => {
   // Do not open any sockets even if the URL check regresses.
   const connect = t.mock.method(WSClient.prototype, 'connect', async () => true);
-  let endpoint;
+  const valid = { PingInterval: 120, ReconnectInterval: 120, ReconnectCount: -1, ReconnectNonce: 30 };
+  let endpoint, config = valid;
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.endsWith('/internal')) return Response.json({ code: 0, tenant_access_token: accessToken, expire: 7200 });
     if (url.endsWith('/info')) return Response.json({ code: 0, bot: { open_id: binding.selfId } });
-    return Response.json({ code: 0, data: { URL: endpoint, ClientConfig: {} } });
+    return Response.json({ code: 0, data: { URL: endpoint, ClientConfig: config } });
   });
   const instance = createFeishu({ binding, credential, signal: new AbortController().signal,
     report() {}, receive: assert.fail });
@@ -64,6 +69,12 @@ test('socket discovery rejects untrusted and malformed endpoints before handshak
   }
   assert.equal(connect.mock.callCount(), 0);
   endpoint = 'wss://test.feishu.cn/ws';
+  for (config of [{}, { ...valid, PingInterval: 0 }, { ...valid, ReconnectInterval: -1 },
+    { ...valid, PingInterval: 2 ** 32 }]) {
+    await instance.connect();
+    assert.deepEqual(instance.health(), { status: 'attention_required', code: 'CONFIG' });
+  }
+  config = valid;
   await instance.connect();
   assert.equal(instance.health().status, 'connected');
   assert.equal(connect.mock.callCount(), 1);

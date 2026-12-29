@@ -59,6 +59,7 @@ test('header provenance, sender identity and structural mention are mandatory', 
     (_e, _s, m) => { m.content = '{"text":"@_user_1"}'; },
     (_e, _s, m) => { m.mentions = []; }, (_e, _s, m) => { m.mentions[0].id.open_id = 'all'; },
     (_e, _s, m) => { m.mentions[0].tenant_key = 't2'; },
+    (_e, _s, m) => { m.mentions[0].key = '@_all'; m.content = '{"text":"@_all hello"}'; },
     (_e, _s, m) => { m.mentions[0].mentioned_type = 'user'; },
     (_e, _s, m) => { m.mentions.push({ key: '@_user_1', id: { open_id: 'other' } }); },
   ];
@@ -69,10 +70,10 @@ test('header provenance, sender identity and structural mention are mandatory', 
     assert.equal(f.received.length, 0, String(mutate));
   }
   const many = envelope();
-  many.event.message.content = '{"text":"@_user_1 你好 @_user_2"}';
+  many.event.message.content = '{"text":"@_user_1 你好 @_user_2，字面量是 @_user_1"}';
   many.event.message.mentions.push({ key: '@_user_2', id: { open_id: 'ou_other' } });
   await f.ack(many);
-  assert.equal(f.received[0].text, '你好 @_user_2');
+  assert.equal(f.received[0].text, '你好 @_user_2，字面量是 @_user_1');
 });
 
 test('unsupported payloads never cross as message text or trigger resource downloads', async t => {

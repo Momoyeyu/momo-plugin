@@ -68,7 +68,8 @@ export function incoming({ sender, message }, binding) {
   let addressed = false;
   if (mentions.size) {
     text = text.replace(/@_user_[0-9]+/g, key => {
-      if (!mentions.has(key)) return key;
+      // One native mention consumes one placeholder. Preserve literal repeats.
+      if (!mentions.delete(key)) return key;
       addressed = true;
       return '';
     }).trim();
@@ -101,20 +102,35 @@ export function replyPayload({ deliveryId, route, text }, binding) {
   return { path: { message_id: route.externalMessageId }, data };
 }
 
+function matchesReply(data, route) {
+  if (!validId(data?.message_id) || !data.message_id.startsWith('om_') ||
+      data.message_id === route.externalMessageId || data.deleted === true ||
+      (data.msg_type !== undefined && data.msg_type !== 'text') ||
+      (data.chat_id !== undefined && data.chat_id !== route.peerId) ||
+      (data.thread_id !== undefined && data.thread_id !== (route.threadId ?? ''))) return false;
+  const sender = data.sender;
+  if (sender !== undefined && (sender?.id_type !== 'app_id' || sender.sender_type !== 'app' ||
+      sender.id !== route.appId || (sender.tenant_key !== undefined && sender.tenant_key !== route.tenantId))) {
+    return false;
+  }
+  // For an in-thread reply Feishu reports the thread root as parent_id,
+  // including when the URL addresses a child. Never substitute it in the URL.
+  return data.parent_id === undefined || data.parent_id === route.externalMessageId ||
+    (route.threadId && data.thread_id === route.threadId &&
+      validId(data.root_id) && data.parent_id === data.root_id);
+}
+
 export function receipt(response, route) {
   const { code, data } = response ?? {};
-  if (code === 0 && validId(data?.message_id) &&
-      (!data.chat_id || data.chat_id === route.peerId) &&
-      (!data.thread_id || data.thread_id === route.threadId) &&
-      (!data.parent_id || data.parent_id === route.externalMessageId)) {
+  if (code === 0 && matchesReply(data, route)) {
     return { status: 'accepted', externalMessageId: data.message_id };
   }
   if ([230020, 99991400].includes(code)) return { status: 'failed', code: 'RATE_LIMITED' };
-  if ([230002, 230006, 230013, 230018, 230027, 230035, 230038, 99991672].includes(code)) {
+  if ([230002, 230006, 230013, 230017, 230018, 230027, 230035, 230038, 99991672].includes(code)) {
     return { status: 'failed', code: 'PERMISSION_DENIED' };
   }
-  if ([230054, 230071, 230072, 230075].includes(code)) return { status: 'unsupported', code: 'UNSUPPORTED' };
-  if ([230001, 230011, 230019, 230022, 230025, 230028, 230050].includes(code)) {
+  if ([230015, 230054, 230055, 230071, 230072, 230075].includes(code)) return { status: 'unsupported', code: 'UNSUPPORTED' };
+  if ([230001, 230011, 230019, 230022, 230025, 230028, 230050, 230099, 230111, 232009].includes(code)) {
     return { status: 'failed', code: 'NOT_SENT' };
   }
   // Malformed success, 230049 (still sending), and unrecognised responses
