@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {mkdtemp, mkdir, writeFile, readFile, readdir, copyFile, realpath, rm, symlink} from "node:fs/promises";
+import {mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rm, symlink} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {pathToFileURL} from "node:url";
+import {stageQQSource} from "./fixtures/qq-source.mjs";
 
 const digest = data => createHash('sha256').update(data).digest('hex');
 const roles = {
@@ -28,11 +29,7 @@ async function fixture(t) {
   t.after(()=>rm(root,{recursive:true,force:true}));
   const profile = join(root,'profile'), app = join(root,'vendor.app');
   await write(join(profile,'data','keep'),'private session');
-  const src=join(root,'src');
-  await mkdir(src);
-  for(const name of ['local-qq.mjs','qq-resources.mjs','qq-invocation.mjs','qq-runtime.mjs','qq-operations.mjs']){
-    await copyFile(new URL('../src/'+name, import.meta.url),join(src,name));
-  }
+  const src = await stageQQSource(root);
   const {localQQConfig}=await import(pathToFileURL(join(src,'local-qq.mjs')));
   const orig={bootstrap:'native/build/MomoQQRuntime',worker:'src/qq-native-worker.cjs',
               profile:'native/macos/isolation.sb',metadata:'native/macos/metadata.json'};
