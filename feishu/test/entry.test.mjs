@@ -85,6 +85,11 @@ test('packed adapter: independent accounts, concurrent and replayed duplicates, 
   await until(() => platform.acks.length === 2);
   assert.deepEqual(platform.acks.map(ack => ack.code), [200, 200]);
   assert.equal(first.records.length, 1);
+  platform.sockets[0].terminate();
+  await until(() => platform.sockets.length === 2 && first.health().status === 'connected');
+  input.header.event_id = 'evt3';
+  assert.equal((await platform.ack(input)).code, 200);
+  assert.equal(first.records.length, 1);
   await first.close();
 
   const next = await attach(platform, { store, binding: { ...binding, channelId: 'c2', policyRevision: 2 } });

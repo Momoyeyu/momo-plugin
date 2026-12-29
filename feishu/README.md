@@ -10,7 +10,7 @@
 
 ## 确认与故障
 
-- [官方 SDK](https://github.com/larksuite/node-sdk) 锁定为 1.78.0。等待 WSClient 的 `onReady` 或 `onReconnected` 才允许业务。暂停或关闭会中止未决请求并关闭长连接。
+- [官方 SDK](https://github.com/larksuite/node-sdk) 锁定为 1.78.0。等待 WSClient 的 `onReady` 或 `onReconnected` 才允许业务。暂停或关闭会中止未决请求和握手并关闭长连接。1.78.0 在自动重连时保留了分片缓存，适配器会显式重置它。升级依赖时需复验跨连接分片、迟到确认和发前撤权。
 - [事件确认](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/event-subscription-guide) 有 3 秒时限。SDK 等待事件处理器，正常返回发送 200，抛错发送 500。适配器给宿主 2.2 秒确认持久接收、已去重或明确忽略，不等待模型。超时和队列满让平台重推。宿主用原消息 message_id 去重，不依赖事件 event_id。
 - 每段调用一次[原消息回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply)。平台 uuid 由稳定投递标识派生，平台仅在一小时内去重。宿主保留持久投递记录，发前再次核验。文本里的飞书原生提及标签会被拒绝。限流、权限不足和不支持的场景返回固定错误码，不自动重试。发送后断线、缺少可信回执或平台仍在发送时，保留结果未知。成功回执只能说明平台接受，不能证明对方看见。
 - 接口层不给宿主返回原始平台错误、事件封套、应用密钥或令牌。非文字仅上报类型和空文本，供宿主按权限处理能力不足。

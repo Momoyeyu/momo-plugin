@@ -73,7 +73,10 @@ export async function until(predicate) {
 }
 
 export async function peer(t, overrides = {}) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient: overrides.verifyClient });
+  if (overrides.verifyClient) {
+    t.mock.method(https, 'Agent', function (...args) { return new http.Agent(...args); });
+  }
   await once(server, 'listening');
   // Reuse the frame codec that ships with the locked SDK, with a fake peer.
   const { Frame } = protobuf.roots.default.pbbp2;
@@ -86,12 +89,13 @@ export async function peer(t, overrides = {}) {
     });
   });
   let seq = 0;
-  function push(event, fragments = 1) {
+  function push(event, fragments = 1, part) {
     const id = ++seq;
     const payload = Buffer.from(JSON.stringify(event));
     const size = Math.ceil(payload.length / fragments);
     for (let index = fragments - 1; index >= 0; index--) {
-      const headers = { type: 'event', message_id: 'frame' + id, seq: String(index), sum: String(fragments) };
+      if (part && part.index !== index) continue;
+      const headers = { type: 'event', message_id: part?.id ?? 'frame' + id, seq: String(index), sum: String(fragments) };
       sockets.at(-1).send(Frame.encode({
         SeqID: id, LogID: 1, method: 1, service: 1,
         headers: Object.entries(headers).map(([key, value]) => ({ key, value })),
@@ -111,7 +115,8 @@ export async function peer(t, overrides = {}) {
   t.mock.method(https, 'request', options => {
     assert.equal(options.host, 'loopback-test.feishu.cn');
     assert.equal(options.headers.Upgrade, 'websocket');
-    return http.request({ host: '127.0.0.1', port: server.address().port, agent: false,
+    return http.request({ host: '127.0.0.1', port: server.address().port,
+      agent: options.agent?.protocol === 'http:' ? options.agent : false,
       method: 'GET', headers: options.headers, path: options.path });
   });
   t.mock.method(globalThis, 'fetch', async (url, { method, headers, body, signal }) => {
