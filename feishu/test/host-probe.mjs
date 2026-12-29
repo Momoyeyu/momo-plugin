@@ -149,7 +149,51 @@ test('Feishu package through PluginHost: durable ACK, original replies, revocati
     ['/open-apis/im/v1/messages/om_m1/reply', true],
   ]);
 
-  const writing = send(groupRoute, 'uncertain', 'pending');
+  // A transport reconnect keeps the account/channel IDs but retires reply
+  // handles. A duplicate ACK must not mint a replacement for the old route.
+  platform.sockets.at(-1).terminate();
+  await connected(channelId, 2);
+  async function receiveAgain(messageId, eventId) {
+    const count = records('inbox').length;
+    const packet = envelope();
+    packet.header.event_id = eventId;
+    packet.event.message.message_id = messageId;
+    const frameId = platform.push(packet);
+    await until(() => records('inbox').length > count);
+    const row = records('inbox')[count];
+    assert.equal(row.externalMessageId, messageId);
+    return {
+      route: replyRoute(row),
+      ack: status => request('channels.ack', { ...lane, inboxId: row.inboxId, status }),
+      async expectFrame(code) {
+        await until(() => platform.acks.some(frame => frame.id === frameId));
+        assert.deepEqual(platform.acks.filter(frame => frame.id === frameId), [{ id: frameId, code }]);
+      },
+    };
+  }
+  const replay = await receiveAgain(topic.externalMessageId, 'evt-duplicate');
+  assert.deepEqual(await replay.ack('duplicate'), { acknowledged: true });
+  await replay.expectFrame(200);
+  assert.equal((await send(groupRoute, 'after-reconnect')).status, 'failed');
+
+  // Advance only the monotonic clock, between the host's 2s deadline and
+  // the adapter's 2.2s timeout. No periodic sweep has run in the gap.
+  const expired = await receiveAgain('om_expired', 'evt-expired');
+  const now = performance.now.bind(performance);
+  const skew = t.mock.method(performance, 'now', () => now() + 2050);
+  try {
+    assert.deepEqual(await expired.ack('committed'), { acknowledged: false });
+  } finally {
+    skew.mock.restore();
+  }
+  await expired.expectFrame(500);
+  assert.equal((await send(expired.route, 'expired')).status, 'failed');
+  assert.equal(platform.sent.length, 2);
+
+  const fresh = await receiveAgain('om_fresh', 'evt-fresh');
+  assert.deepEqual(await fresh.ack('committed'), { acknowledged: true });
+  await fresh.expectFrame(200);
+  const writing = send(fresh.route, 'uncertain', 'pending');
   await until(() => platform.sent.length === 3);
   const stopped = await request('revoke', { activityEpoch: ++activityEpoch });
   assert.equal(stopped.stopped, true);
@@ -157,13 +201,13 @@ test('Feishu package through PluginHost: durable ACK, original replies, revocati
   assert.equal(unknown.status, 'unknown');
   assert.equal(unknown.code, 'OUTCOME_UNKNOWN');
   assert.equal(unknown.stale, true);
-  await until(() => platform.sockets[0].readyState === 3);
+  await until(() => platform.sockets.at(-1).readyState === 3);
   assert.equal((await heartbeat()).paused, true);
   await assert.rejects(send(groupRoute, 'paused'), { code: 'PAUSED' });
   assert.equal((await request('grant', { activityEpoch })).paused, false);
-  await connected(channelId, 2);
-  await assert.rejects(send(groupRoute, 'uncertain'), { code: 'DUPLICATE_COMMAND' });
-  assert.equal((await send(groupRoute, 'stale-route')).status, 'failed');
+  await connected(channelId, 3);
+  await assert.rejects(send(fresh.route, 'uncertain'), { code: 'DUPLICATE_COMMAND' });
+  assert.equal((await send(fresh.route, 'stale-route')).status, 'failed');
   assert.equal(platform.sent.length, 3);
   assert.deepEqual((await request('receipts.list')).receipts, records('receipt'));
 
@@ -171,6 +215,9 @@ test('Feishu package through PluginHost: durable ACK, original replies, revocati
   const next = { ...binding, channelId: 'c2', policyRevision: 2 };
   assert.equal((await request('channels.connect', { ...account, binding: next })).status, 'connecting');
   await connected(next.channelId, 1);
+  await assert.rejects(send(fresh.route, 'old-generation'), { code: 'STALE_CONFIG' });
+  assert.equal((await send({ ...fresh.route, ...next }, 'forged-generation')).status, 'failed');
+  assert.equal(platform.sent.length, 3);
   await assert.rejects(request('channels.ack', { ...lane, inboxId: topic.inboxId, status: 'duplicate' }),
     { code: 'STALE_CONFIG' });
   assert.equal((await configure(null)).stopped, true);
