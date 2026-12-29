@@ -28,3 +28,15 @@ npm run build
 测试使用虚构应用、替代 HTTP 和仅绑定 127.0.0.1 的 WebSocket 对端，经过真实 SDK 的分片、分发、ACK、重连及回复封装。测试不证明真实租户授权、网络连通或收件可见性。
 
 `im.json` 是供外层制包工具读取的描述。构建只需将 `dist/entry.mjs` 与 `dist/THIRD_PARTY_NOTICES.txt` 交给该工具。前者内嵌本仓 IM SDK、飞书 SDK 与运行时依赖，外部模块仅限 Node 自带模块。后者根据实际打包输入生成第三方许可清单。构建时固定 SDK 版本读取，关闭可选的原生 WebSocket 加速和调试颜色探测，无需在玩家机器安装 npm 包。momo 原创代码见[仓库许可](../LICENSE.md)。
+
+### 可选的跨仓宿主联调
+
+`npm test` 不依赖本体。要单独运行 `test/host-probe.mjs`，先准备已构建的 Node 插件宿主和已验签、已展开的临时飞书测试包。第一个参数指向宿主入口文件或包含它的宿主目录，第二个参数指向含 `src/entry.mjs` 的包根。使用绝对路径，仅使用隔离测试目录。
+
+```sh
+env MOMO_TEST_HOST_ENTRY=/path/to/plugin-host/src/core/host.mjs \
+    MOMO_TEST_FEISHU_ROOT=/path/to/verified-test-package \
+    nice -n 15 node --test --test-concurrency=1 test/host-probe.mjs
+```
+
+探针会用假凭据和回环对端验证宿主加载、身份探测、心跳、持久收件前的等待、私聊与群话题回复、撤权、未知回执和停用。它会比对入口哈希，签名和完整文件清单由上游验包流程检查。
