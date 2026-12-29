@@ -82,12 +82,12 @@ test('Feishu package through PluginHost: durable ACK, original replies, revocati
   let activityEpoch = 1;
   const heartbeat = () => request('heartbeat', { activityEpoch });
   let serial = 0;
-  async function send(route, deliveryId, text = 'test') {
+  async function send(route, deliveryId, text = 'test', extra = {}) {
     const permit = { coreInstance, hostInstance, activityEpoch, runId: 'synthetic-run',
       commandId: 'cmd-' + ++serial, expiresAt: Date.now() + 15_000 };
     const { peerId, policyRevision } = route;
     const { receipt } = await request('channels.send',
-      { pluginId, accountId, peerId, selfId, policyRevision, route, deliveryId, text, permit });
+      { pluginId, accountId, peerId, selfId, policyRevision, route, deliveryId, text, permit, ...extra });
     assert.deepEqual(receipt, records('receipt').find(item => item.commandId === permit.commandId));
     assert.equal(receipt.deliveryId, deliveryId);
     assert.equal(receipt.channelId, route.channelId);
@@ -143,6 +143,17 @@ test('Feishu package through PluginHost: durable ACK, original replies, revocati
   const topicReceipt = await send(groupRoute, 'group-reply');
   assert.equal(topicReceipt.status, 'accepted');
   assert.equal(topicReceipt.externalMessageId, 'om_g_reply');
+  for (const route of [directRoute, groupRoute]) {
+    for (const extra of [
+      {parts:[{type:'voice',mediaId:'fake'}]}, {file_key:'fake'},
+      {attachments:[{kind:'audio',elementId:'voice'}]}, {contentType:'text',parts:[{type:'audio'}]},
+      {contentType:'audio'}, {contentType:null}, {upload:{key:'fake'}},
+    ]) {
+      const unsupported = await send(route, 'media-' + serial, 'caption', extra);
+      assert.equal(unsupported.status, 'unsupported');
+      assert.equal(unsupported.code, 'UNSUPPORTED');
+    }
+  }
   assert.equal((await send({ ...groupRoute, threadId: 'omt_other' }, 'forged')).status, 'failed');
   assert.deepEqual(platform.sent.map(({ pathname, data }) => [pathname, data.reply_in_thread]), [
     ['/open-apis/im/v1/messages/om_dm/reply', undefined],
