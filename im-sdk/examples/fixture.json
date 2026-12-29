@@ -1,0 +1,23 @@
+{
+  "descriptor": {
+    "version": 1, "provider": "fixture", "modId": "example.fixture", "pluginId": "momo-fixture",
+    "kind": "bot", "capabilities": ["receive", "reply", "groups", "directMention", "threads"],
+    "settings": {"auth": "none", "fields": ["appId", "tenantId", "selfId", "ownerPeerId"]}
+  },
+  "binding": {
+    "source": "fixture", "pluginId": "momo-fixture", "accountId": "app1", "appId": "test-app",
+    "tenantId": "t1", "selfId": "bot1", "policyRevision": 1, "channelId": "c1"
+  },
+  "publicConfig": {
+    "name": "Example", "configured": true, "status": "disconnected", "accountLabel": "••p1"
+  },
+  "policy": {
+    "ownerPeerId": "u1", "groupAllowlist": [{"peerId": "g1", "memberIds": ["u1"]}],
+    "permissions": {"receive": true, "reply": true, "groups": true}
+  },
+  "event": {
+    "senderType": "user", "senderId": "u1", "conversationKind": "group", "peerId": "g1",
+    "threadId": "th1", "externalMessageId": "m1", "directMention": true,
+    "contentType": "text", "text": "今天见到什么了？"
+  }
+}
