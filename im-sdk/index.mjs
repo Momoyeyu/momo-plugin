@@ -71,7 +71,7 @@ export function bindEvent(binding, input) {
     check(!Object.hasOwn(input, key) || input[key] === binding[key], 'IDENTITY_MISMATCH');
   }
   const { senderId, senderType, peerId, conversationKind, externalMessageId, directMention, text } = input;
-  const contentType = input.contentType ?? 'text';
+  const contentType = input.contentType === undefined ? 'text' : input.contentType;
   check([senderId, peerId, externalMessageId].every(id) && ['user', 'bot'].includes(senderType), 'INPUT');
   check(['private', 'group'].includes(conversationKind) && typeof directMention === 'boolean', 'INPUT');
   check(id(contentType) && /^[a-zA-Z0-9_.-]{1,64}$/u.test(contentType), 'INPUT');
@@ -122,7 +122,8 @@ export function safeStatus(input) {
 
 export function deliveryResult(result, dispatched) {
   if (object(result)) {
-    if (result.status === 'accepted' && dispatched && id(result.externalMessageId)) {
+    if (result.status === 'accepted' && dispatched === true && id(result.externalMessageId) &&
+        result.code === undefined && result.error === undefined) {
       return { status: 'accepted', externalMessageId: result.externalMessageId };
     }
     if (['failed', 'unsupported', 'cancelled'].includes(result.status) && !(dispatched && result.status === 'cancelled')) {

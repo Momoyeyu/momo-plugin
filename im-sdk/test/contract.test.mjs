@@ -116,6 +116,8 @@ test('unknown is terminal for this delivery ID, even when the transport threw a 
   assert.equal(attempts,1);
   assert.deepEqual(safeStatus({status:'disconnected',code:'private',raw:'private'}),{status:'disconnected',code:'CONNECTION_FAILED'});
   assert.equal(deliveryResult({status:'accepted'},true).status,'unknown');
+  assert.equal(deliveryResult({status:'accepted',externalMessageId:'m',code:'PERMISSION_DENIED'},true).status,'unknown');
+  assert.throws(() => bindEvent(fixture.binding,{...fixture.event,contentType:null}),{code:'INPUT'});
   assert.equal(deliveryResult({status:'cancelled'},true).status,'unknown');
   assert.equal(deliveryResult({status:'accepted',externalMessageId:'fake'},false).status,'failed');
 });
