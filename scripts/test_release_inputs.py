@@ -42,7 +42,9 @@ class ReleaseInputs(unittest.TestCase):
     def check_inventory(self, kind, manifest, files):
         self.assertNotIn("signature", manifest)
         self.assertEqual(manifest["id"], "momo." + kind)
-        self.assertEqual(manifest["platforms"], ["darwin-arm64"])
+        platforms = ["darwin-arm64", "win32-x64"] if kind == "feishu" else ["darwin-arm64"]
+        self.assertEqual(manifest["platforms"], platforms)
+        self.assertEqual(set(manifest["entrypoints"]), set(platforms))
         self.assertEqual(manifest["files"], {k: digest(v) for k, v in files.items()})
         self.assertIn(manifest["entrypoints"]["darwin-arm64"], files)
         for name in NOTICES:
@@ -71,6 +73,31 @@ class ReleaseInputs(unittest.TestCase):
         for name in ("licenses/Skype-SILK.txt", "licenses/SILK-LICENSE.txt"):
             self.assertEqual(files[name], read(ROOT / "qq" / name))
         self.assertEqual(manifest["settingsTools"], json.loads(read(ROOT / "qq/settings-tools.json")))
+        self.assertEqual(manifest["im"], json.loads(files["im.json"]))
+        self.assertEqual(files["im-sdk/index.mjs"], read(ROOT / "im-sdk/index.mjs"))
+        self.assertIn(b"'../im-sdk/index.mjs'", files["src/entry.mjs"])
+        self.assertNotIn(b"'../../im-sdk/", files["src/entry.mjs"])
+
+    def test_text_bot_inventory_includes_only_bundle_terms_and_descriptor(self):
+        read = Path.read_bytes
+        root = ROOT / "feishu"
+        dist = {root / "dist/entry.mjs": b"example", root / "dist/THIRD_PARTY_NOTICES.txt": b"terms"}
+
+        def inputs(path):
+            return dist[path] if path in dist else read(path)
+
+        with patch.object(Path, "read_bytes", inputs):
+            manifest, files = PACKAGE["release_inputs"]("feishu")
+            dist[root / "im.json"] = read(ROOT / "qq/im.json")
+            with self.assertRaisesRegex(ValueError, "IM identity"):
+                PACKAGE["release_inputs"]("feishu")
+        self.check_inventory("feishu", manifest, files)
+        self.assertEqual(set(files), {*NOTICES, "src/entry.mjs", "licenses/feishu.txt"})
+        self.assertEqual(files["licenses/feishu.txt"], b"terms")
+        self.assertEqual(manifest["im"], json.loads(read(root / "im.json")))
+        self.assertEqual(manifest["capabilities"], ["im"])
+        self.assertEqual(manifest["momoApi"], "^1.1.0")
+        self.assertNotIn("settingsTools", manifest)
 
     def test_fabric_notices_remain_after_dependency_extraction(self):
         files, lock = fixture()

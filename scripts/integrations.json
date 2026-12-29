@@ -1,0 +1,23 @@
+{
+  "qq": {
+    "name": "QQ",
+    "version": "1.2.0",
+    "capability": "qq",
+    "entry": "src/entry.mjs",
+    "platforms": ["darwin-arm64"]
+  },
+  "minecraft": {
+    "name": "Minecraft",
+    "version": "1.0.4",
+    "capability": "minecraft",
+    "entry": "src/minecraft-adapter.mjs",
+    "platforms": ["darwin-arm64"]
+  },
+  "feishu": {
+    "name": "Feishu",
+    "version": "1.0.0",
+    "capability": "im",
+    "entry": "src/entry.mjs",
+    "platforms": ["darwin-arm64", "win32-x64"]
+  }
+}

@@ -34,9 +34,15 @@ With QQ 1.1.18 or later and a matching desktop host, ask momo about a merged cha
 
 QQ must still be able to open the original. Each read checks the sender and conversation. Momo can request more pages, nested records and supported attachments. Quoted messages never grant permissions. An expired or ambiguous card may show only its title.
 
+## Develop an IM integration
+
+The [IM SDK](im-sdk/README.md) contains the v1 contract, a text adapter, mock host, synthetic transport and offline tests. [Feishu](feishu/README.md) implements this interface for self-built apps in China. It replies in place to the bound user's text messages and explicit mentions by authorized members of selected groups. It needs a matching desktop host and a signed integration. The source checkout does not grant access to a bot or install a release.
+
+For a new text bot, provide `im.json`, a package manifest, a self-contained Node ESM entry and third-party notices under `dist/`. Register the release inputs in `scripts/integrations.json`. The desktop host requires a separate trusted registration and signature before executing any module.
+
 ## Build release packages
 
-The current build targets QQ 1.1.19 and Minecraft 1.0.4 with Fabric companion 0.2.3. The managed filename stays `momo-fabric-companion-0.1.0.jar` so an update replaces the existing component.
+The source targets QQ 1.2.0, Feishu 1.0.0 and Minecraft 1.0.4 with Fabric companion 0.2.3. The managed filename stays `momo-fabric-companion-0.1.0.jar` so an update replaces the existing component.
 
 Run from the repository root. Use a private Ed25519 PEM stored outside the checkout. Building requires Python 3.11+ and the Python package `cryptography`. The core pins the official public key. A locally generated key can be used with a development verifier configured for that key.
 
@@ -51,6 +57,12 @@ python3 scripts/build-package.py qq --key "$SIGNING_KEY"
 ```
 
 Set `MACOS_SDK` to a macOS SDK supported by the installed clang and linker. The release builder records the hashes of the original compiled launcher and worker alongside the pinned Tencent inventory. The public archive contains the original launcher, worker and importer, plus the SILK decoder and its license notices. Users supply Tencent's proprietary bytes from their own QQ installation.
+
+```sh
+npm ci --prefix feishu --ignore-scripts
+npm run --prefix feishu build
+python3 scripts/build-package.py feishu --key "$SIGNING_KEY"
+```
 
 ```sh
 python3 scripts/prepare-minecraft-runtime.py

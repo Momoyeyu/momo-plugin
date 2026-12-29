@@ -9,7 +9,8 @@ import runpy
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {'qq': '1.1.19', 'minecraft': '1.0.4'}
+INTEGRATIONS = json.loads((ROOT/'scripts/integrations.json').read_bytes())
+VERSIONS = {key: spec['version'] for key, spec in INTEGRATIONS.items()}
 NOTICES = ('LICENSE.md', 'THIRD_PARTY_NOTICES.md', 'licenses/legacy-MIT.txt')
 QQ_FILES = [
     'src/entry.mjs', 'src/local-qq.mjs', 'src/channels.mjs', 'src/qq-invocation.mjs',
@@ -57,12 +58,38 @@ def thin_jar(artifact):
 
 def release_inputs(kind, artifact=None):
     """Prepare the exact inventory for review without a signing key."""
-    if kind not in VERSIONS:
+    if kind not in INTEGRATIONS:
         raise ValueError('Unknown official Mod')
-    names = QQ_FILES if kind == 'qq' else MC_FILES
-    files = {path: (ROOT/kind/path).read_bytes() for path in names}
-    files.update({name: (ROOT/name).read_bytes() for name in NOTICES})
-    if kind == 'qq':
+    spec = INTEGRATIONS[kind]
+    root = ROOT / kind
+    family = spec['capability']
+    files = {name: (ROOT/name).read_bytes() for name in NOTICES}
+    manifest = dict(formatVersion=1, id='momo.' + kind, name=spec['name'], kind='integration',
+                    version=spec['version'], momoApi='^1.0.0', platforms=spec['platforms'],
+                    entrypoints={platform: spec['entry'] for platform in spec['platforms']},
+                    capabilities=[family])
+    if family in ('qq', 'im'):
+        package = json.loads((root/'package.json').read_bytes())
+        im = json.loads((root/'im.json').read_bytes())
+        if (im.get('version') != 1 or type(im['version']) is not int
+                or im.get('provider') != kind or im.get('modId') != manifest['id']
+                or im.get('pluginId') != package['name'] or package['version'] != spec['version']
+                or im.get('kind') != ('personal' if family == 'qq' else 'bot')):
+            raise ValueError('IM identity does not match the release registration')
+        manifest.update(im=im, momoApi='^1.1.0')
+    if family == 'im':
+        # Standalone text integrations bundle their own dependencies. Never
+        # include the working tree, local credentials or development servers.
+        files[spec['entry']] = (root/'dist/entry.mjs').read_bytes()
+        files[f'licenses/{kind}.txt'] = (root/'dist/THIRD_PARTY_NOTICES.txt').read_bytes()
+    elif family == 'qq':
+        files.update({path: (root/path).read_bytes() for path in QQ_FILES})
+        files['im.json'] = (root/'im.json').read_bytes()
+        files['im-sdk/index.mjs'] = (ROOT/'im-sdk/index.mjs').read_bytes()
+        entry = files[spec['entry']]
+        if entry.count(b"'../../im-sdk/index.mjs'") != 1:
+            raise ValueError('Review QQ IM SDK location')
+        files[spec['entry']] = entry.replace(b"'../../im-sdk/index.mjs'", b"'../im-sdk/index.mjs'")
         lock = json.loads(files['resources.lock.json'])
         originals = {lock['roles']['bootstrap']: 'native/build/MomoQQRuntime',
                      lock['roles']['worker']: 'src/qq-native-worker.cjs'}
@@ -70,19 +97,19 @@ def release_inputs(kind, artifact=None):
             if row['path'] in originals:
                 row['sha256'] = hashlib.sha256(files[originals[row['path']]]).hexdigest()
         files['resources.lock.json'] = json.dumps(lock, sort_keys=True).encode()
-        entrypoint = 'src/entry.mjs'
-    else:
+    elif family == 'minecraft':
+        files.update({path: (root/path).read_bytes() for path in MC_FILES})
         # Keep the existing managed path. Fabric reads its version from fabric.mod.json.
         # Changing the filename would load two copies on upgrades from momo 1.0.0.
         files['resources/minecraft/momo-fabric-companion-0.1.0.jar'] = thin_jar(artifact)
         files['resources/minecraft/dependency.json'] = (ROOT/'scripts/minecraft-resources.json').read_bytes()
-        entrypoint = 'src/minecraft-adapter.mjs'
-    manifest = dict(formatVersion=1, id='momo.' + kind, name={'qq':'QQ','minecraft':'Minecraft'}[kind],
-                    kind='integration', version=VERSIONS[kind], momoApi='^1.0.0', platforms=['darwin-arm64'],
-                    files={name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
-                    entrypoints={'darwin-arm64':entrypoint}, capabilities=[kind])
-    settings = ROOT / kind / 'settings-tools.json'
+    else:
+        raise ValueError('Unsupported integration family')
+    manifest['files'] = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+    settings = root / 'settings-tools.json'
     if settings.is_file():
+        if family == 'im':
+            raise ValueError('Text bots cannot contribute settings tools')
         manifest['momoApi'] = '^1.1.0'
         manifest['settingsTools'] = json.loads(settings.read_bytes())
     return manifest, files
@@ -100,7 +127,7 @@ if __name__ == '__main__':
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', choices=['qq','minecraft'])
+    parser.add_argument('kind', choices=INTEGRATIONS)
     parser.add_argument('--key', type=Path, required=True)
     parser.add_argument('--artifact', type=Path)
     parser.add_argument('--output', type=Path, default=ROOT/'dist')
