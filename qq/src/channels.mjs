@@ -146,8 +146,12 @@ export class QQChannel extends PersonalChannel {
   releaseNativeSubscription() {
     if (this.closed && this.rpcPending.size === 0) { this.unsubscribeNative?.(); this.unsubscribeNative = null; }
   }
+  identityMismatch() {
+    this.state('identity_mismatch', 'ACCOUNT_MISMATCH');
+    throw error('ACCOUNT_MISMATCH', 'The logged-in QQ account does not match the configured account');
+  }
   assertIdentity(value) {
-    if (String(value ?? '') !== this.config.expectedSelfId) { this.state('identity_mismatch', 'ACCOUNT_MISMATCH'); throw error('ACCOUNT_MISMATCH', 'The logged-in QQ account does not match the configured account'); }
+    if (String(value ?? '') !== this.config.expectedSelfId) this.identityMismatch();
     this.actualSelfId = String(value);
   }
   rpc(action, params, { signal, commandId, beforeDispatch = () => {} } = {}) {
@@ -171,7 +175,6 @@ export class QQChannel extends PersonalChannel {
       entry.cancelNative=()=>entry.cancelPromise??=(typeof this.nativeRuntime.cancelChannel==='function'?Promise.resolve(this.nativeRuntime.cancelChannel(echo)):Promise.resolve());
       entry.abort = () => {void entry.cancelNative().catch(()=>{});expire('CANCELLED');};
       if (signal?.aborted) { clearTimeout(entry.timer); reject(error('CANCELLED', 'QQ request was stopped')); return; }
-      signal?.addEventListener('abort', entry.abort, { once: true });
       entry.cleanup = () => signal?.removeEventListener('abort', entry.abort);
       this.rpcPending.set(echo, entry);
       const failedDispatch = cause => {
@@ -180,13 +183,22 @@ export class QQChannel extends PersonalChannel {
         clearTimeout(entry.timer); entry.cleanup(); this.rpcPending.delete(echo); this.releaseNativeSubscription();
         reject(cause instanceof ChannelError ? cause : error('DISPATCH_FAILED', 'QQ account dispatch failed'));
       };
+      const requirePending = () => {
+        if (this.closed || entry.expired || signal?.aborted) throw error('CANCELLED', 'QQ native preparation was withdrawn');
+      };
       try {
-        if(this.nativeRuntime.requiresChannelCommit!==true||!submitted)beforeDispatch();
+        // A synchronous gate can revoke this very command. Only a request
+        // handed to the native runtime can have an unknown outcome.
+        if (this.nativeRuntime.requiresChannelCommit !== true || !submitted) beforeDispatch();
+        requirePending();
+        signal?.addEventListener('abort', entry.abort, { once: true });
         const nativeParams = action === 'send_private_msg' ? { user_id: params.user_id, message: params.message.map(part => part.data.text).join('') } : params;
         entry.wasDispatched = true;
         // A control acknowledgement proves only IPC acceptance. The provider
         // response with this echo is the sole source of a send receipt.
-        Promise.resolve(this.nativeRuntime.requestChannel(action, nativeParams, echo,{beforeCommit:()=>{if(this.closed||entry.expired||signal?.aborted)throw error('CANCELLED','QQ native preparation was withdrawn');beforeDispatch();}})).catch(failedDispatch);
+        Promise.resolve(this.nativeRuntime.requestChannel(action, nativeParams, echo, {
+          beforeCommit: () => { requirePending(); beforeDispatch(); requirePending(); },
+        })).catch(failedDispatch);
       } catch (cause) { failedDispatch(cause); }
     });
   }

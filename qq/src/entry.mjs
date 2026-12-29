@@ -21,6 +21,8 @@ export class QQChannel extends ManagedChannel {
 // Older hosts use QQChannel directly and do not have a separate grant step.
 class QQAdapter extends QQChannel {
   #binding;
+  #accountState;
+  #identityLost = false;
   #grant;
   #signal;
   #withdraw = () => {
@@ -44,11 +46,17 @@ class QQAdapter extends QQChannel {
     this.#signal = signal;
     signal?.addEventListener('abort', this.#withdraw, { once: true });
     const enabled = this.active;
-    this.active = () => {
-      if (!this.#grant || signal?.aborted || !enabled() || !matches()) return false;
+    this.#accountState = () => {
+      if (!this.#grant || this.closed || this.quarantined || signal?.aborted || !enabled() || !matches()) return 'paused';
+      if (this.#identityLost) return 'identity_mismatch';
       const native = this.nativeRuntime.status();
-      return native.connected && native.actualSelfId === scope.selfId;
+      if (native.status === 'identity_mismatch' || (native.connected && native.actualSelfId !== scope.selfId)) {
+        this.#identityLost = true;
+        return 'identity_mismatch';
+      }
+      return native.connected ? 'connected' : 'disconnected';
     };
+    this.active = () => this.#accountState() === 'connected';
   }
 
   async connect() {
@@ -56,6 +64,28 @@ class QQAdapter extends QQChannel {
       throw new ChannelError('PLUGIN_UNAVAILABLE', 'QQ binding is no longer available');
     }
     await super.connect();
+  }
+
+  // Background checks must remain non-throwing. The first foreground request
+  // reports the same identity error as a mismatched get_login_info response.
+  #checkAccount() {
+    if (this.#accountState() === 'identity_mismatch') this.identityMismatch();
+  }
+
+  check(peerId, action) {
+    this.#checkAccount();
+    super.check(peerId, action);
+  }
+
+  checkAction(operation, params, options) {
+    this.#checkAccount();
+    super.checkAction(operation, params, options);
+  }
+
+  identityMismatch() {
+    this.#identityLost = true;
+    this.#withdraw();
+    super.identityMismatch();
   }
 
   #allowsSender(id) {
@@ -71,7 +101,9 @@ class QQAdapter extends QQChannel {
 
   health() {
     const result = super.health();
-    if (result.status === 'connected' && !this.active()) result.status = 'paused';
+    // Returning to the same number cannot revalidate this channel generation.
+    if (result.status === 'identity_mismatch') this.#identityLost = true;
+    if (result.status === 'connected') result.status = this.#accountState();
     const live = result.status === 'connected';
     const supported = { ...result.capabilities,
       directMention: result.capabilities.groups, groupProactiveReply: result.capabilities.groups };

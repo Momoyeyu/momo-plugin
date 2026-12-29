@@ -1202,3 +1202,66 @@ test('a queued pre-auth retry remains pending in settings without exposing a rev
   assert.equal(runtime.status({ authenticatedDetail: true }).status, 'cancelled');
   assert.equal(runtime.status().executorQuiescent, true);
 });
+
+test('an IM grant controls business traffic without consuming diagnostics, inbox ACKs or late send facts', async t => {
+  const { imAdapter } = await import('../src/entry.mjs');
+  const { config } = await import('./fixtures/native-channel.mjs');
+  const diagnostics = [], inbox = [], receipts = [], states = [];
+  const { runtime, children } = manager(t, { onDiagnostic: row => diagnostics.push(row) }, {
+    handle(command, child) {
+      if (command.method !== 'onebot') return;
+      const { action, echo, attemptId } = command.params;
+      if (action === 'get_login_info') {
+        child.ipc({ event: 'onebot', data: { echo, status: 'ok', retcode: 0, data: { user_id: '123456' } } });
+      } else if (action === 'send_private_msg') {
+        child.ipc({ event: 'channelReady', data: { echo, attemptId } });
+      }
+    },
+  });
+  const { attemptId } = await runtime.begin({ ownerAction: true, expectedSelfId: '123456' });
+  const [child] = children;
+  const diagnostic = elapsedMs => child.ipc({ event: 'diagnostic', data: { attemptId, phase: 'inbound_batch', elapsedMs } });
+  child.ipc({ event: 'connected', data: { attemptId, selfId: '123456' } });
+  const adapter = imAdapter.create({
+    binding: { source: 'qq', pluginId: 'momo-qq', accountId: 'qq-main', appId: 'qq-main',
+      tenantId: 'personal', selfId: '123456', policyRevision: 2, channelId: 'native-1' },
+    config: config({ timeoutMs: 2000 }), signal: new AbortController().signal,
+    qq: { nativeRuntime: runtime, onInbox: row => inbox.push(row), onLateReceipt: row => receipts.push(row),
+      onState: state => states.push(state) },
+  });
+  t.after(() => adapter.close());
+  diagnostic(1);
+  await adapter.connect();
+  diagnostic(2);
+  await adapter.grant();
+  diagnostic(3);
+  child.ipc({ event: 'onebot', data: {
+    post_type: 'message', message_type: 'private', self_id: '123456', user_id: '456789',
+    message_id: '90001', time: 1770000000, message: [{ type: 'text', data: { text: 'inbox body' } }],
+  } });
+  assert.equal(inbox.length, 1);
+  const pending = assert.rejects(adapter.send({
+    peerId: '456789', commandId: 'first', text: 'one reply', beforeDispatch() {},
+  }), { code: 'OUTCOME_UNKNOWN', submitted: true });
+  await eventually(() => child.commands.some(command => command.method === 'commitChannel'));
+  const { echo } = child.commands.find(command => command.method === 'commitChannel').params;
+  assert.deepEqual(receipts, [], 'the native control ACK cannot prove delivery');
+  await adapter.stop();
+  await pending;
+  diagnostic(4);
+  assert.deepEqual(adapter.ack(inbox[0].inboxId), { acknowledged: true });
+  await adapter.grant();
+  assert.deepEqual(adapter.ack(inbox[0].inboxId), { acknowledged: false });
+  const receipt = { event: 'onebot', data: { echo, status: 'ok', retcode: 0, data: { message_id: 'confirmed' } } };
+  child.ipc(receipt);
+  child.ipc(receipt);
+  assert.deepEqual(receipts, [{
+    commandId: 'first', status: 'completed', deliveryStatus: 'provider_accepted', externalMessageId: 'confirmed',
+  }]);
+  assert.equal(child.commands.filter(command => command.method === 'commitChannel').length, 1);
+  assert.equal(runtime.status().attemptId, attemptId);
+  assert.equal(runtime.status().connected, true);
+  assert.deepEqual(diagnostics.filter(row => row.phase === 'inbound_batch').map(row => row.elapsedMs), [1, 2, 3, 4]);
+  assert.ok(!JSON.stringify(states).includes('elapsedMs'));
+  assert.ok(!JSON.stringify(diagnostics).includes('inbox body'));
+});

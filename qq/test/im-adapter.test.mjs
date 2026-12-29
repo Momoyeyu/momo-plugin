@@ -176,11 +176,10 @@ test('cancelling an already submitted send preserves one original late receipt a
   assert.equal(native.calls.filter(c => c.action === 'send_private_msg').length, 1);
 });
 
-test('a withdrawn, quarantined or mismatched binding cannot admit or send on a fresh grant', async t => {
+test('a withdrawn or quarantined binding cannot admit or send on a fresh grant', async t => {
   for (const revoke of [
     ({ controller }) => controller.abort(),
     ({ adapter }) => adapter.quarantine(),
-    ({ native }) => { native.selfId = '234567'; },
   ]) {
     const row = await fixture(t);
     await row.adapter.grant();
@@ -399,4 +398,105 @@ test('a delayed native commit remains withdrawn even after a fresh grant', async
   assert.throws(commit, { code: 'CANCELLED' });
   assert.equal(dispatches, 0);
   assert.deepEqual(await result, { status: 'unknown', code: 'OUTCOME_UNKNOWN' });
+});
+
+for (const [operation, invoke] of [
+  ['prompt context', adapter => adapter.checkPromptScope('456789')],
+  ['send', adapter => adapter.send(reply())],
+  ['history', adapter => adapter.action('history.list', { peerId: '456789' })],
+]) {
+  test(`the first ${operation} after a native identity change reports the mismatch and retires the grant`, async t => {
+    const states = [];
+    const { adapter, native, events } = await fixture(t, { onState: state => states.push(state) });
+    await adapter.grant();
+    native.selfId = '234567';
+    native.event(message());
+    assert.deepEqual(events, []);
+    assert.equal(adapter.health().capabilities.receive, false);
+    await assert.rejects(async () => invoke(adapter), { code: 'ACCOUNT_MISMATCH', submitted: false });
+    assert.equal(states.at(-1).status, 'identity_mismatch');
+    await assert.rejects(async () => invoke(adapter), { code: 'PLUGIN_UNAVAILABLE' });
+    native.selfId = binding.selfId;
+    await adapter.grant();
+    native.event(message());
+    assert.deepEqual(events, []);
+    await assert.rejects(adapter.send(reply()), { code: 'PLUGIN_UNAVAILABLE' });
+    assert.equal(states.filter(state => state.error === 'ACCOUNT_MISMATCH').length, 1);
+    assert.deepEqual(native.calls.map(call => call.action), ['get_login_info']);
+  });
+}
+
+test('a mismatched identity response fences ingress even when the native status still looks connected', async t => {
+  const { adapter, native, events } = await fixture(t);
+  await adapter.grant();
+  native.requestChannel = async (action, params, echo) => {
+    assert.equal(action, 'get_login_info');
+    native.event({ echo, status: 'ok', retcode: 0, data: { user_id: '234567' } });
+  };
+  await assert.rejects(adapter.send(reply()), { code: 'ACCOUNT_MISMATCH' });
+  await adapter.grant();
+  native.event(message());
+  assert.deepEqual(events, []);
+  await assert.rejects(adapter.send(reply()), { code: 'PLUGIN_UNAVAILABLE' });
+});
+
+test('a brief mismatch seen by health or ingress cannot revive the old grant when the same number returns', async t => {
+  for (const probe of [row => row.adapter.health(), row => row.native.event(message())]) {
+    const row = await fixture(t);
+    await row.adapter.grant();
+    row.native.selfId = '234567';
+    probe(row);
+    row.native.selfId = binding.selfId;
+    row.native.event(message());
+    assert.deepEqual(row.events, []);
+    await assert.rejects(row.adapter.send(reply()), { code: 'ACCOUNT_MISMATCH', submitted: false });
+    await assert.rejects(row.adapter.send(reply()), { code: 'PLUGIN_UNAVAILABLE' });
+    assert.deepEqual(row.native.calls.map(call => call.action), ['get_login_info']);
+  }
+});
+
+test('a stale login response cannot turn a pre-dispatch identity failure into unknown delivery', async t => {
+  const { adapter, native } = await fixture(t);
+  await adapter.grant();
+  const writes = [];
+  native.requestChannel = async (action, params, echo) => {
+    if (action !== 'get_login_info') { writes.push(action); return; }
+    native.event({ echo, status: 'ok', retcode: 0, data: { user_id: binding.selfId } });
+    native.selfId = '234567';
+  };
+  await assert.rejects(adapter.send(reply()), { code: 'ACCOUNT_MISMATCH', submitted: false });
+  await assert.rejects(adapter.send(reply()), { code: 'PLUGIN_UNAVAILABLE' });
+  assert.deepEqual(writes, []);
+});
+
+test('cancelling synchronously inside the dispatch gate never reaches native IPC', async t => {
+  const { adapter, native, late } = await fixture(t);
+  await adapter.grant();
+  const caller = new AbortController();
+  const result = await adapter.send(reply({
+    signal: caller.signal, beforeDispatch: () => caller.abort(),
+  })).catch(error => ({ code: error.code, submitted: error.submitted }));
+  assert.deepEqual(native.calls.map(call => call.action), ['get_login_info', 'get_login_info']);
+  assert.deepEqual(result, { code: 'CANCELLED', submitted: false });
+  assert.deepEqual(late, []);
+});
+
+test('a revoked grant cannot allow a prepared native commit after the last permission check', async t => {
+  const { adapter, native } = await fixture(t);
+  await adapter.grant();
+  native.requiresChannelCommit = true;
+  const request = native.requestChannel.bind(native);
+  let commit;
+  native.requestChannel = (action, params, echo, options) => {
+    if (action === 'get_login_info') return request(action, params, echo);
+    commit = options.beforeCommit;
+    return { accepted: true };
+  };
+  const caller = new AbortController();
+  const result = assert.rejects(adapter.send(reply({
+    signal: caller.signal, beforeDispatch: () => caller.abort(),
+  })), { code: 'OUTCOME_UNKNOWN', submitted: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.throws(commit, { code: 'CANCELLED' });
+  await result;
 });
