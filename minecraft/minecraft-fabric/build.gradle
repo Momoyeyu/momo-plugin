@@ -1,5 +1,5 @@
 plugins { id 'fabric-loom' version '1.7.4' }
-version = '0.2.2'
+version = new groovy.json.JsonSlurper().parse(file('src/main/resources/fabric.mod.json')).version
 tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach {
  preserveFileTimestamps = false
  reproducibleFileOrder = true
@@ -52,6 +52,8 @@ tasks.register('stridePolicySmoke', JavaExec) {
 check.dependsOn stridePolicySmoke
 
 tasks.named('processResources') {
+ from('../../LICENSE.md', '../../THIRD_PARTY_NOTICES.md')
+ from('../../licenses/legacy-MIT.txt') { into 'licenses' }
  from('../src/minecraft-skills.json') { rename { 'momo-skills.json' } }
  from('../../scripts/minecraft-resources.json') { into 'META-INF/momo' }
 }

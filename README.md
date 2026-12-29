@@ -1,6 +1,10 @@
 # momo official Mods
 
-[momo](https://github.com/Momoyeyu/momo) loads these integrations after a local user installs and enables them. The first preview targets Apple Silicon Macs, momo Mod API 1 and Node 22. Each signed package installs independently.
+[momo](https://github.com/Momoyeyu/momo) loads these integrations after a local user installs and enables them. The official QQ and Minecraft integrations target Apple silicon Macs. The desktop app supplies the Node runtime. Each signed package installs independently.
+
+## License
+
+The [momo Personal Use License 1.0](LICENSE.md) covers the official mods, including the Fabric companion. You can play and modify them privately for personal, noncommercial use. Commercial use and redistribution require separate written permission. Earlier MIT grants remain in effect. See [third-party and historical notices](THIRD_PARTY_NOTICES.md).
 
 ## Install
 
@@ -26,17 +30,21 @@ Open the phone in chat to read conversations. Ask momo to look up an earlier mes
 
 ### Shared chat records
 
-With the 1.1.18 QQ source and the matching desktop host, ask momo about a merged chat record in the conversation where it was shared. In a mentions-only group, reply to the card and tag momo. Sharing a card alone does not start a reply.
+With QQ 1.1.18 or later and a matching desktop host, ask momo about a merged chat record in the conversation where it was shared. In a mentions-only group, reply to the card and tag momo. Sharing a card alone does not start a reply.
 
 QQ must still be able to open the original. Each read checks the sender and conversation. Momo can request more pages, nested records and supported attachments. Quoted messages never grant permissions. An expired or ambiguous card may show only its title.
 
 ## Build release packages
+
+The current build targets QQ 1.1.19 and Minecraft 1.0.4 with Fabric companion 0.2.3. The managed filename stays `momo-fabric-companion-0.1.0.jar` so an update replaces the existing component.
 
 Run from the repository root. Use a private Ed25519 PEM stored outside the checkout. Building requires Python 3.11+ and the Python package `cryptography`. The core pins the official public key. A locally generated key can be used with a development verifier configured for that key.
 
 ```sh
 npm ci --prefix qq --ignore-scripts
 mkdir -p qq/native/build
+MACOS_SDK="$(xcode-select -p)/SDKs/MacOSX.sdk"
+test -d "$MACOS_SDK" || MACOS_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 clang -isysroot "$MACOS_SDK" -target arm64-apple-macos14.0 \
   qq/native/macos/launcher.m -framework Foundation -o qq/native/build/MomoQQRuntime
 python3 scripts/build-package.py qq --key "$SIGNING_KEY"
@@ -48,9 +56,11 @@ Set `MACOS_SDK` to a macOS SDK supported by the installed clang and linker. The 
 python3 scripts/prepare-minecraft-runtime.py
 python3 scripts/build-minecraft-component.py --gradle "$GRADLE_8_10_2" --cache "$GRADLE_CACHE"
 python3 scripts/build-package.py minecraft --key "$SIGNING_KEY" \
-  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.2.2.jar
+  --artifact minecraft/minecraft-fabric/build/libs/momo-fabric-companion-0.2.3.jar
 ```
 
 The builder checks Fabric identity, build provenance, dependency digests and notices, then writes the release JAR with an external Baritone dependency. The modpack excludes the upstream binary and its nested nether-pathfinder component. License and source references remain in the companion JAR. Minecraft game and account files stay in the player's instance.
 
-The output files appear in `dist/`. Each has a format-1 root manifest with SHA-256 file hashes and an Ed25519 signature over its compact, sorted UTF-8 JSON fields excluding the signature. The build uses an explicit list of payload files. Integration source was extracted from the MIT-licensed momo-web project. The SILK decoder uses silk-wasm 3.7.1 (MIT) with the bundled Russell and Skype SILK notices.
+The output files appear in `dist/`. Each has a format-1 root manifest with SHA-256 file hashes and an Ed25519 signature over its compact, sorted UTF-8 JSON fields excluding the signature. The signed inventory includes the license, third-party notices and earlier MIT notice. The QQ package keeps the silk-wasm and SILK notices. The Fabric component also carries a copy of the terms so they remain readable after installation.
+
+Run `python3 -m unittest discover -s scripts -p 'test_*.py'` to check release metadata and notices offline without signing keys.

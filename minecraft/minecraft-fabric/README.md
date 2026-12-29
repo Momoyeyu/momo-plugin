@@ -1,5 +1,7 @@
 # Minecraft Fabric companion
 
+The [momo Personal Use License 1.0](../../LICENSE.md) covers this component. The JAR carries the license, [third-party notices](../../THIRD_PARTY_NOTICES.md) and the earlier MIT notice. Baritone keeps its own license.
+
 Use your existing Java Edition world with [momo](https://github.com/Momoyeyu/momo). The desktop conversation chooses goals and checks results. The Fabric client owns movement and timing, so a message can arrive while momo walks.
 
 These requirements apply to the Fabric companion. With the current macOS desktop source, you can also select a running Minecraft Java window in chat for on-demand visual questions and brief movement. That option does not install anything into the game.
@@ -11,7 +13,7 @@ These requirements apply to the Fabric companion. With the current macOS desktop
 3. Choose the running world in momo. Enable gameplay for movement. For observation alone, leave it off.
 4. Ask who is nearby, then ask momo to look at a visible villager without walking. Try following for five seconds and ask how much food is left while moving.
 
-After upgrading the desktop plugin, repeat the companion installation in the same instance. The installer keeps the managed filename `momo-fabric-companion-0.1.0.jar` across updates so it replaces one file in place. Check `fabric.mod.json` for the actual version, currently 0.2.2. The desktop negotiates older companions and only offers supported skills. Do not add a second copy of the build JAR.
+After upgrading the desktop plugin, repeat the companion installation in the same instance. The installer keeps the managed filename `momo-fabric-companion-0.1.0.jar` across updates so it replaces one file in place. Check `fabric.mod.json` for the actual version, currently 0.2.3. The desktop negotiates older companions and only offers supported skills. Do not add a second copy of the build JAR.
 
 Stop returns control and leaves the game open. Local input takes priority. Resuming after a handoff needs fresh player input. While the window lacks focus or a player menu is open, automated work cannot continue normally. Use a test world to check the setup before attempting tasks in a valued save.
 
@@ -67,4 +69,4 @@ The weights come from supervised imitation of [OpenAI VPT contractor demonstrati
 
 Use Gradle 8.10.2, Loom 1.7.4 and Yarn 1.21.1+build.3 with the Java 21 toolchain. Follow the repository build instructions to stage the pinned dependency. Run `gradle --no-daemon clean build` here. The checks include target visibility contracts, timing, camera ownership, landing, receipts, lease handoff and crop geometry.
 
-The intermediate JAR in `build/libs/momo-fabric-companion-0.2.2.jar` embeds Baritone for build validation. The signed plugin distributes a thin companion with Baritone as a separate, pinned dependency. The fixture source set stays outside the production artifact. AIRI's Mineflayer extension informed the integration boundary.
+The intermediate JAR in `build/libs/momo-fabric-companion-0.2.3.jar` embeds Baritone for build validation. The signed plugin distributes a thin companion with Baritone as a separate, pinned dependency. The fixture source set stays outside the production artifact. AIRI's Mineflayer extension informed the integration boundary.

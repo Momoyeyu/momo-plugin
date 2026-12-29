@@ -1,21 +1,53 @@
-# MIT License
+# momo 个人使用许可协议 1.0
 
-Copyright (c) 2026 Momoyeyu
+© 2026 Momoyeyu。保留未明确授予的权利。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+## 适用范围
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+本许可适用于随附本许可的 momo-plugin 版本中，Momoyeyu 有权授权的 momo 官方模组，包括 QQ 模组、Minecraft 模组及其 Fabric 连接组件（momo Companion）、源代码、构建脚本、文档及其他原创内容。第三方内容、另行授权的内容和玩家自己的资料除外。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+## 你可以做什么
+
+自然人可以在本人使用的设备上，为个人、非商业目的下载、安装、运行、备份和恢复合法取得的版本。你也可以查看、编译和修改源码及模组内容，仅供自己使用。请保留版权和许可声明。你可以分享官方页面的链接。
+
+为使用模组功能，你可以让模组将必要的内容发送至你指定的服务，仅用于处理你的请求。这不授权收件方再分发素材、用于训练或另作商用。
+
+## 未经另行书面授权，不得做什么
+
+- **不得商用。** 包括出售或出租模组及其修改版、收费代装、捆绑销售、商业运营、用于付费服务或广告推广，以及单独出售或商业使用模组素材。Momoyeyu 保留自行销售、商业运营及另行许可的权利。
+- **不得对外分发。** 即使免费，也不得向他人提供原版、修改版、编译产物、源码或从模组中提取的受保护素材，包括转载、镜像、分享安装包、再许可或作为在线服务提供给他人使用。
+- 本许可不授予以官方名义发行、使用项目标识暗示合作或获得背书的权利。
+
+## 权利边界
+
+- 已按其他许可获得的版本或内容继续适用其原有条款。本许可不追溯变更此前授予的 MIT 权利。第三方组件及素材各自适用其许可，详见 THIRD_PARTY_NOTICES.md 及随附声明。
+- Minecraft 的 Fabric 连接组件使用独立的 Baritone 库。按该库许可，你可以使用、修改、替换和再分发该库，也可以为调试这些修改而进行逆向工程。本许可不限制这些权利。
+- 本许可不限制适用法律保障的权利，也不影响托管平台条款另行授予的权限，例如在 GitHub 站内查看和派生公开仓库。公开可见本身不授予额外的商业使用或对外分发权。
+- 本许可只适用于你合法取得的版本，不承诺后续版本、附加内容或在线服务免费。需要其他授权时，请事先联系 Momoyeyu。
+
+# momo Personal Use License 1.0
+
+© 2026 Momoyeyu. All rights not expressly granted are reserved.
+
+## Scope
+
+This license covers the official momo mods that Momoyeyu can license in a version of momo-plugin supplied with these terms. It includes the QQ mod, the Minecraft mod and its Fabric companion (momo Companion), source code, build scripts, documentation and other original material. It excludes third-party and separately licensed material and players’ own data.
+
+## Personal use
+
+As an individual, you may download, install, run, back up and restore a lawfully obtained version on devices you use for personal, noncommercial purposes. You may inspect, compile and modify the source and mod content for your own private use only. Keep copyright and license notices intact. You may share links to official pages.
+
+To use mod features, you may have the mods send necessary material to a service you select solely to process your request. This does not authorize the recipient to redistribute that material, train on it or exploit it commercially for other purposes.
+
+## Restrictions unless separately authorized in writing
+
+- **No commercial use.** This includes selling or renting the mods or modifications, charging for installation, bundling for sale, operating a business with it, using it in paid services or advertising, and selling or commercially exploiting assets separately. Momoyeyu reserves the right to sell, operate commercially and separately license the work.
+- **No distribution to others, even for free.** Do not provide originals, modifications, builds, source or extracted protected assets to others, including by reposting, mirroring, sharing installers, sublicensing or making the mods available to others as a hosted service.
+- No permission is granted to release in the project's name or use its marks to imply affiliation or endorsement.
+
+## Other rights
+
+- Existing grants, including earlier MIT grants, remain subject to their original terms. Third-party components and assets retain their own licenses. See THIRD_PARTY_NOTICES.md and the accompanying notices.
+- The Minecraft Fabric companion uses the separate Baritone library. These terms do not restrict using, modifying, replacing or redistributing that library under its license or reverse engineering to debug such modifications.
+- Rights protected by applicable law and permissions separately granted by hosting platforms, such as viewing and forking public repositories within GitHub, are unaffected. Public visibility alone grants no additional commercial or distribution rights.
+- These terms cover the version you lawfully obtained. They do not promise free future versions, additional content or online services. Contact Momoyeyu before any use that requires separate permission.

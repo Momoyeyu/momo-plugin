@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 import runpy
 import zipfile
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSIONS = {'qq': '1.1.18', 'minecraft': '1.0.3'}
+VERSIONS = {'qq': '1.1.19', 'minecraft': '1.0.4'}
+NOTICES = ('LICENSE.md', 'THIRD_PARTY_NOTICES.md', 'licenses/legacy-MIT.txt')
 QQ_FILES = [
     'src/entry.mjs', 'src/local-qq.mjs', 'src/channels.mjs', 'src/qq-invocation.mjs',
     'src/qq-operations.mjs', 'src/qq-resources.mjs', 'src/qq-runtime.mjs',
@@ -55,10 +55,13 @@ def thin_jar(artifact):
         return write_zip(keep)
 
 
-def build(kind, key, artifact=None):
+def release_inputs(kind, artifact=None):
+    """Prepare the exact inventory for review without a signing key."""
+    if kind not in VERSIONS:
+        raise ValueError('Unknown official Mod')
     names = QQ_FILES if kind == 'qq' else MC_FILES
     files = {path: (ROOT/kind/path).read_bytes() for path in names}
-    files['LICENSE.md'] = (ROOT/'LICENSE.md').read_bytes()
+    files.update({name: (ROOT/name).read_bytes() for name in NOTICES})
     if kind == 'qq':
         lock = json.loads(files['resources.lock.json'])
         originals = {lock['roles']['bootstrap']: 'native/build/MomoQQRuntime',
@@ -82,6 +85,11 @@ def build(kind, key, artifact=None):
     if settings.is_file():
         manifest['momoApi'] = '^1.1.0'
         manifest['settingsTools'] = json.loads(settings.read_bytes())
+    return manifest, files
+
+
+def build(kind, key, artifact=None):
+    manifest, files = release_inputs(kind, artifact)
     canonical = json.dumps(manifest, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     manifest['signature'] = base64.b64encode(key.sign(canonical)).decode()
     files['manifest.json'] = json.dumps(manifest, sort_keys=True, indent=2).encode()
@@ -89,6 +97,8 @@ def build(kind, key, artifact=None):
 
 
 if __name__ == '__main__':
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('kind', choices=['qq','minecraft'])
     parser.add_argument('--key', type=Path, required=True)
