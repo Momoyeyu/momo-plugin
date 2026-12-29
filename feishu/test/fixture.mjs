@@ -11,7 +11,7 @@ import { createFeishu } from '../src/adapter.mjs';
 
 // Reject non-loopback attempts before DNS, even if a future SDK bypasses
 // an injected HTTP transport. Do not record credential-bearing request data.
-beforeEach(t => {
+export function loopbackOnly(t) {
   const connect = Socket.prototype.connect;
   let blocked = 0;
   t.mock.method(Socket.prototype, 'connect', function (...args) {
@@ -23,7 +23,9 @@ beforeEach(t => {
     return connect.apply(this, args);
   });
   t.after(() => assert.equal(blocked, 0));
-});
+}
+
+beforeEach(loopbackOnly);
 
 export const binding = Object.freeze({
   source: 'feishu', pluginId: 'momo-feishu', accountId: 'app1',
