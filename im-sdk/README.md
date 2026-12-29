@@ -46,4 +46,8 @@ Private chats require the bound sender. A DM chat ID can differ from the sender 
 
 The example uses an in-memory inbox. Real persistence, permission checks, cancellation, delivery records and recovery belong to the host and backend. To test a new provider, replace `example` and the mock transport with its entry point and a synthetic platform while retaining the contract assertions. Use a temporary store shared across mock restarts to test deduplication. Calls to a live service require a separate test tenant.
 
-The [momo Personal Use License](../LICENSE.md) and [third-party notices](../THIRD_PARTY_NOTICES.md) apply to this SDK.
+## Offline distribution
+
+In a source checkout, run `npm pack --offline` in this directory. The prepack step includes the repository license, third-party notices and historical MIT text. If your package manager disables lifecycle scripts, run `node prepare-notices.mjs` first. Install the resulting local tarball with `npm install --offline --ignore-scripts /absolute/path/to/file.tgz`. Import `@momoyeyu/im-sdk` and `@momoyeyu/im-sdk/testing` in an independent project.
+
+The [momo Personal Use License](LICENSE.md) and [third-party notices](THIRD_PARTY_NOTICES.md) accompany the offline package. In the source tree, the originals are at the repository root.
