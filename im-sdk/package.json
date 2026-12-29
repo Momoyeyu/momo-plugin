@@ -1,0 +1,14 @@
+{
+  "name": "@momoyeyu/im-sdk",
+  "version": "1.0.0",
+  "description": "The momo IM adapter ABI and offline contract harness",
+  "private": true,
+  "license": "SEE LICENSE IN ../LICENSE.md",
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "exports": {
+    ".": {"types": "./index.d.mts", "import": "./index.mjs"},
+    "./testing": {"types": "./testing.d.mts", "import": "./testing.mjs"}
+  },
+  "scripts": {"test": "node --test --test-concurrency=1 test/*.test.mjs"}
+}
