@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "provider": "feishu",
+  "modId": "momo.feishu",
+  "pluginId": "momo-feishu",
+  "kind": "bot",
+  "capabilities": ["receive", "reply", "groups", "directMention", "threads"],
+  "settings": {
+    "auth": "appSecret",
+    "fields": ["appId", "tenantId", "selfId", "ownerPeerId"]
+  }
+}
